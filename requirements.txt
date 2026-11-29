@@ -1,0 +1,8 @@
+langgraph
+langchain-ollama
+langchain-google-genai
+langchain-chroma
+langchain-text-splitters
+pypdf
+gradio>=6
+python-dotenv
