@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # rag.py  [A] ★임시 자리표시 파일★ A가 Chroma 검색으로 교체한다. 함수 이름·인자·반환 타입(str)만 그대로 지키면 B 코드는 안 고쳐도 된다.
 
 
@@ -9,3 +10,7 @@ def search_docs(query: str) -> str:
         query: 찾고 싶은 내용 (예: 채권최고액 뜻)
     """
     return "[임시 조각 1~3] A의 rag.py가 완성되기 전 자리표시입니다. 질문: " + query + " (출처: 임시문서, 0쪽)"  # 진짜 검색 결과로 바뀔 자리
+=======
+# 담당: A
+# 역할: search_docs(query) - 질문과 비슷한 조각 3개와 출처 찾기
+>>>>>>> 4fc52f40cf884aaddf6d9dd63ce5b994ea0d2d25
