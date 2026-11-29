@@ -5,7 +5,7 @@
 
 > 변호사 자문이 아닌 공식 자료 기반 정보 안내입니다. 개인정보(이름·주민번호·상세 주소)는 입력받지 않고, 대화는 파일에 저장하지 않습니다.
 
-현재 상태: B 담당 코드와 `llm.py` 초안이 있습니다. `rag.py`는 임시 답만 돌려주고, `ingest.py`는 **작성 예정**입니다.
+현재 상태: 화면·흐름·계산 코드가 있습니다. 문서 검색은 임시 답만 돌려주고, 문서 저장은 **작성 예정**입니다.
 
 ## 사용 기술
 
@@ -38,28 +38,36 @@ ollama pull bge-m3
 
 ## 실행 방법 (작성 예정)
 
-1. `data/`에 아래 PDF를 넣고 `python ingest.py`
-2. `python app.py` 실행 후 브라우저에서 `http://localhost:7860`
+1. `pdf_files/`에 아래 PDF를 넣고 `python -m rag_llm.save_documents`
+2. `python app.py` 실행(항상 `jeonse-guard` 폴더에서) 후 브라우저에서 `http://localhost:7860`
 
 - 국토부 전세사기 피해예방 종합안내서 + 안심 전세계약 체크리스트
 - 서울시 「전세사기 예방 A to Z」
 - 주택임대차 표준계약서
 - 주택임대차보호법 + 시행령
 
-## 파일과 담당
+## 폴더와 파일
 
-| 파일 | 담당 | 역할 |
-|---|---|---|
-| `ingest.py` | A | PDF → 조각 → 임베딩 → 저장 |
-| `rag.py` | A | 가장 비슷한 조각 3개와 출처 찾기 |
-| `llm.py` | A | Qwen3.5 또는 Gemini 고르기 |
-| `tools.py` | B | 계산 도구 2개와 위험 판정 규칙 |
-| `graph.py` | B | LangGraph 흐름 |
-| `texts.py` | B | 프롬프트·면책 문구·결과 문장 (`graph.py`가 사용) |
-| `app.py` | B (변경될 수 있음) | Gradio 채팅 화면 |
-| `tests.md`, `ai_log.md` | 공동 | 실제 테스트 결과, AI 활용 장면 |
+```
+jeonse-guard/
+├── app.py                      # [B] 웹 화면 실행 (담당 변경될 수 있음)
+│
+├── rag_llm/                    # [A] 문서 검색 + AI 모델
+│   ├── save_documents.py       #     PDF를 조각내어 저장 (작성 예정)
+│   ├── search_documents.py     #     비슷한 문서 조각 찾기 (임시 답)
+│   └── select_model.py         #     Qwen3.5 또는 Gemini 고르기
+│
+├── graph_tools/                # [B] LangGraph 흐름 + 계산 도구
+│   ├── question_flow.py        #     질문 분류, 되묻기, 답변 순서
+│   ├── risk_calculator.py      #     전세 위험도·최우선변제 계산
+│   └── prompt_texts.py         #     AI 지시문과 안내 문구
+│
+├── pdf_files/                  # [A] 공식 안내서 PDF
+└── records/                    # [공동] 기록
+    └── test_results.md         #     실제 테스트 결과
+```
 
-`chroma_db/`는 `ingest.py`가 만들며 GitHub에 올리지 않습니다.
+`chroma_db/`는 `save_documents.py`가 만들며 GitHub에 올리지 않습니다.
 
 ## 파일 사이 약속
 
@@ -67,8 +75,8 @@ ollama pull bge-m3
 
 | 만드는 사람 | 함수 | 쓰는 곳 |
 |---|---|---|
-| A | `get_llm()` → 모델 | `graph.py` |
-| A | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `tools.py`, `graph.py` |
+| A | `get_llm()` → 모델 | `question_flow.py` |
+| A | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `risk_calculator.py`, `question_flow.py` |
 | B | `chat(message, history) -> (답변, 호출한_도구_목록)` | `app.py` |
 
 금액은 모두 **만 원 단위 정수**입니다 (1억 5천 = 15000).

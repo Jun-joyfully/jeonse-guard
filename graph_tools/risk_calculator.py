@@ -1,7 +1,7 @@
-# tools.py  [B] 계산 도구 2개(analyze_risk, check_small_tenant)와 위험 판정 규칙. 판정은 LLM이 아니라 파이썬 if문이 한다.
+# risk_calculator.py  [B] 계산 도구 2개(analyze_risk, check_small_tenant)와 위험 판정 규칙. 판정은 LLM이 아니라 파이썬 if문이 한다.
 import re                    # 날짜 글자에서 숫자만 뽑을 때 쓴다 (to_day)
 from typing import Optional  # "값이 없을 수도 있다"는 표시. None이면 아직 사용자에게 못 받은 값
-from rag import search_docs  # [A] 문서 검색 함수. 세 번째 도구로 같이 내보낸다
+from rag_llm.search_documents import search_docs  # [A] 문서 검색 함수. 세 번째 도구로 같이 내보낸다
 
 TIER_SEOUL = "서울"  # 최우선변제 기준표의 지역 구분 4개
 TIER_CROWDED = "과밀억제권역(수원 등)·세종·용인·화성·김포"

@@ -1,6 +1,6 @@
 # app.py  [B] Gradio 웹 화면. 채팅창 + 예시 질문 버튼 3개 + 지나온 단계·호출된 도구·사용 모델 표시
 import gradio as gr
-import graph  # graph.chat(message, history)로 답을 받고, graph.last_run에서 실행 정보를 읽는다
+from graph_tools import question_flow  # question_flow.chat(message, history)로 답을 받고, question_flow.last_run에서 실행 정보를 읽는다
 
 EXAMPLES = [  # [버튼 이름, 눌렀을 때 보낼 질문]. 기획서의 하루 시나리오(아침·낮·저녁) 순서
     ["아침 · 용어 질문", "중개사가 보낸 등기부에 '채권최고액', '을구'라고 적혀 있는데 무슨 뜻이야?"],
@@ -13,7 +13,7 @@ HEADER = ("# 전세가드\n첫 전세 계약을 앞둔 사회초년생을 위한
 
 
 def info_text():          # 받는 값 없음. 마지막 실행의 단계·도구·모델을 마크다운 글로 만들어 돌려줌
-    run = graph.last_run  # graph.py가 매번 남겨 두는 실행 정보
+    run = question_flow.last_run  # question_flow.py가 매번 남겨 두는 실행 정보
     if len(run["steps"]) == 0:
         return EMPTY_INFO
     lines = ["**지나온 단계**"]
@@ -31,20 +31,20 @@ def send(message, history):                           # 입력한 말과 대화 
     if message.strip() == "":
         return "", history, info_text()               # 빈 입력이면 아무것도 안 한다
     try:
-        answer, tools = graph.chat(message, history)  # 에이전트에게 질문한다
+        answer, tools = question_flow.chat(message, history)  # 에이전트에게 질문한다
     except Exception as error:                        # 모델 서버가 꺼져 있는 등의 오류가 나도 화면이 죽지 않게 한다
         answer = "답변을 만드는 중 오류가 났습니다. 모델 서버(Ollama)가 켜져 있는지 확인해 주세요.\n\n" + str(error)
     history = history + [{"role": "user", "content": message}, {"role": "assistant", "content": answer}]
     return "", history, info_text()
 
 
-def reset():  # 받는 값 없음. 입력칸·대화·실행 정보를 비워서 돌려줌 (대화가 비면 graph.chat이 새 대화로 시작한다)
+def reset():  # 받는 값 없음. 입력칸·대화·실행 정보를 비워서 돌려줌 (대화가 비면 question_flow.chat이 새 대화로 시작한다)
     return "", [], EMPTY_INFO
 
 
 with gr.Blocks(title="전세가드") as demo:                                                  # 화면 전체 틀
     gr.Markdown(HEADER)
-    gr.Markdown("**사용 중인 모델**: " + graph.model_name())
+    gr.Markdown("**사용 중인 모델**: " + question_flow.model_name())
     chatbot = gr.Chatbot(height=420, label="대화")                                         # 채팅창
     box = gr.Textbox(placeholder="질문을 입력하고 Enter", show_label=False)                # 입력칸
     buttons = []                                                                           # 예시 질문 버튼들

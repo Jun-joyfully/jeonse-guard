@@ -1,14 +1,14 @@
-# graph.py  [B] LangGraph 에이전트. 분류 → (문서 답변 | 조회 불가 안내 | 도구 실행 → 정보 확인 → 되묻기 또는 판정별 답변)
+# question_flow.py  [B] LangGraph 에이전트. 분류 → (문서 답변 | 조회 불가 안내 | 도구 실행 → 정보 확인 → 되묻기 또는 판정별 답변)
 import os    # 환경변수(.env 값) 읽기
 import uuid  # 새 대화 번호 만들기
 from typing import TypedDict
 from dotenv import load_dotenv
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
-from llm import get_llm
-from rag import search_docs
-from tools import TOOLS, TOOL_BY_NAME
-from texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, clean, risk_text, tenant_text
+from rag_llm.select_model import get_llm
+from rag_llm.search_documents import search_docs
+from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME
+from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, clean, risk_text, tenant_text
 
 load_dotenv()                                       # .env의 LLM=ollama 또는 gemini 값을 읽어 온다
 thread = {"id": "1"}                                # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
