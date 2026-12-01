@@ -1,5 +1,18 @@
 # search_documents.py  [A] 질문과 비슷한 문서 조각 찾기
-# 지금은 임시 답만 돌려줍니다. 나중에 Chroma 검색으로 바꿉니다.
+# 먼저 save_documents.py를 실행해 조각을 저장해야 찾을 수 있습니다.
+from langchain_chroma import Chroma
+from langchain_ollama import OllamaEmbeddings
+
+DB_FOLDER = "chroma_db"
+EMBEDDING_MODEL = "bge-m3"
+RESULT_COUNT = 3
+
+
+# 받는 것: 없음 / 돌려주는 것: 조각을 넣고 찾는 저장소(Chroma)
+# 왜 필요한가: 저장할 때와 검색할 때 같은 폴더와 같은 좌표 모델을 쓰기 위해
+def open_db():
+    embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
+    return Chroma(persist_directory=DB_FOLDER, embedding_function=embeddings)
 
 
 # 받는 것: 질문 글자 / 돌려주는 것: 문서 조각과 출처가 담긴 글자
@@ -11,4 +24,14 @@ def search_docs(query: str) -> str:
     Args:
         query: 찾고 싶은 내용 (예: 채권최고액 뜻)
     """
-    return "[임시 조각] 아직 문서 검색이 연결되지 않았습니다. 질문: " + query + " (출처: 임시문서, 0쪽)"
+    db = open_db()
+    found = db.similarity_search(query, k=RESULT_COUNT)
+    if len(found) == 0:
+        return "저장된 안내서가 없어 근거를 찾지 못했습니다."
+    parts = []
+    for document in found:
+        # 파일 이름에서 .pdf를 지워 읽기 쉬운 문서명으로 만든다
+        name = document.metadata["source"].replace(".pdf", "")
+        page = str(document.metadata["page"])
+        parts.append("[" + name + " p." + page + "]\n" + document.page_content)
+    return "\n\n".join(parts)
