@@ -9,10 +9,10 @@
 
 ## 사용 기술
 
-- RAG: bge-m3 + Chroma로 공식 안내서 검색
+- RAG: Gemini 임베딩(`gemini-embedding-001`) + Chroma로 공식 안내서 검색
 - 도구 호출: 위험도 계산, 최우선변제 확인, 문서 검색
 - (가점) LangGraph: 질문 분류, 되묻기, 판정별 답변 분기
-- LLM: GPU 서버의 Ollama `qwen3.5:9b` (기본), Gemini (선택)
+- LLM: Gemini API (`gemini-3-flash-preview`). 질문과 문서 조각이 구글 서버로 전송됩니다.
 
 ## 처음 한 번 준비하기
 
@@ -27,14 +27,13 @@ Windows PowerShell과 Python 3.14에서 확인했습니다.
 
 Gemini 키는 `.env`에만 적습니다. **`.env`는 절대 커밋하지 않습니다.**
 
-## GPU 서버 준비
+## Gemini API 키 준비
 
-서버 접속 방식은 아직 정해지지 않았습니다. 접속한 뒤 서버 터미널에서 실행합니다.
+1. [Google AI Studio](https://aistudio.google.com)에서 API 키를 발급합니다.
+2. `.env`의 `GEMINI_API_KEY=` 뒤에 붙여 넣습니다. 채팅이나 커밋에는 절대 넣지 않습니다.
+3. AI Studio의 Rate limit 화면에서 쓰는 모델의 무료 하루 요청 수를 확인합니다.
 
-```bash
-ollama pull qwen3.5:9b
-ollama pull bge-m3
-```
+무료 등급은 하루 요청 수에 한도가 있고, 한국 시각 오후 5시(태평양 시간 자정)에 초기화됩니다. 같은 질문을 반복하는 테스트는 줄여 주세요.
 
 ## 실행 방법 (작성 예정)
 
@@ -55,7 +54,7 @@ jeonse-guard/
 ├── rag_llm/                    # [A] 문서 검색 + AI 모델
 │   ├── save_documents.py       #     PDF를 조각내어 저장 (작성 예정)
 │   ├── search_documents.py     #     비슷한 문서 조각 찾기 (임시 답)
-│   └── select_model.py         #     Qwen3.5 또는 Gemini 고르기
+│   └── select_model.py         #     Gemini 모델 만들기
 │
 ├── graph_tools/                # [B] LangGraph 흐름 + 계산 도구
 │   ├── question_flow.py        #     질문 분류, 되묻기, 답변 순서
