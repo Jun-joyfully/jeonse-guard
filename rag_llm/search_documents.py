@@ -1,17 +1,21 @@
 # search_documents.py  [A] 질문과 비슷한 문서 조각 찾기
 # 먼저 save_documents.py를 실행해 조각을 저장해야 찾을 수 있습니다.
+from dotenv import load_dotenv
 from langchain_chroma import Chroma
-from langchain_ollama import OllamaEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+
+# .env의 GEMINI_API_KEY를 읽는다. save_documents.py만 따로 실행할 때도 필요하다
+load_dotenv()
 
 DB_FOLDER = "chroma_db"
-EMBEDDING_MODEL = "bge-m3"
+EMBEDDING_MODEL = "gemini-embedding-001"
 RESULT_COUNT = 3
 
 
 # 받는 것: 없음 / 돌려주는 것: 조각을 넣고 찾는 저장소(Chroma)
 # 왜 필요한가: 저장할 때와 검색할 때 같은 폴더와 같은 좌표 모델을 쓰기 위해
 def open_db():
-    embeddings = OllamaEmbeddings(model=EMBEDDING_MODEL)
+    embeddings = GoogleGenerativeAIEmbeddings(model=EMBEDDING_MODEL)
     return Chroma(persist_directory=DB_FOLDER, embedding_function=embeddings)
 
 

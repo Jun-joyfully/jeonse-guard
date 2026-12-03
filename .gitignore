@@ -227,3 +227,8 @@ chroma_db/
 
 # 개인 AI 활용 기록
 records/ai_usage_log.md
+
+# Claude Code 개인 설정 (각자 PC에만)
+.claude/settings.local.json
+CLAUDE.md
+

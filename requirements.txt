@@ -1,5 +1,4 @@
 langgraph==1.2.24
-langchain-ollama==1.2.0
 langchain-google-genai==4.5.3
 langchain-chroma==1.2.0
 langchain-text-splitters==1.2.0
