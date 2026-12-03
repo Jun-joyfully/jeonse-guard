@@ -17,6 +17,8 @@ CHUNK_OVERLAP = 100
 # (90개씩 보냈더니 법 조문처럼 빽빽한 조각에서 한도를 넘었다)
 BATCH_SIZE = 40
 WAIT_SECONDS = 60
+# 장 표지("PART 03 계약 체결 후 확인할 사항 50")처럼 글자가 거의 없는 조각은 검색 자리만 차지해서 뺀다
+MIN_LENGTH = 60
 
 
 # 받는 것: 없음 / 돌려주는 것: 저장할 PDF 파일 이름 목록
@@ -41,6 +43,8 @@ def split_pdf(name):
         page_number = page_number + 1
         text = page.extract_text()
         for piece in splitter.split_text(text):
+            if len(piece.strip()) < MIN_LENGTH:
+                continue
             chunk = {"text": piece, "source": name, "page": page_number}
             chunks.append(chunk)
     return chunks
