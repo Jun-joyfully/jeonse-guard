@@ -22,6 +22,74 @@ LEVEL_QUERY = {  # 판정별로 안내서에서 찾을 내용 (search_docs에 �
     "없음": "소액임차인 최우선변제 대항력 확정일자",
 }
 
+EMPTY_SIDE_GUIDE = "집 조건(보증금·시세·공시가·근저당)이나 전세계약서 PDF를 입력하면, 상황에 맞는 **체크리스트**와 **특약 문구**가 여기에 생성됩니다."
+
+
+# 받는 것: 질문 종류, 도구 실행 결과 딕셔너리, 사용자 질문 글, 되묻기 대기 여부 / 돌려주는 것: (안내 제목 글자, 체크리스트 항목 리스트, 특약 문구 글자)
+# 왜 필요한가: 시작할 때는 비워 두고, 사용자가 입력한 조건에 맞춰 체크박스로 체크할 항목과 특약을 만들어 보여 주기 위해
+def build_side_guide(kind, results, message, waiting):
+    if waiting:                                                                  # 아직 빠진 값을 되묻는 중이면
+        return ("입력하신 조건을 확인 중입니다. 빠진 값을 알려주시면 맞춤 체크리스트와 특약을 생성합니다.", [], "")
+    checklist = []                                                               # 네모박스 체크리스트 항목을 모을 리스트
+    clauses = []                                                                 # 상황별 추천 특약 문구를 모을 리스트
+    risk = results.get("analyze_risk")                                           # 위험도 계산 결과 꺼내기
+    tenant = results.get("check_small_tenant")                                   # 최우선변제 확인 결과 꺼내기
+
+    if isinstance(risk, dict) and "level" in risk:                               # 위험도 계산이 완료된 경우
+        level = risk["level"]                                                    # 위험 / 주의 / 안전 판정
+        header = "### [" + level + " 판정] 조건 맞춤 체크리스트 · 특약"         # 상단 제목
+        if not risk["hug_ok"]:                                                   # HUG 126% 한도를 넘었으면
+            checklist.append("HUG 전세보증금반환보증 가입 거절 사유(126% 초과) 확인 및 계약 보류 검토")
+            checklist.append("임대인에게 보증금 감액 또는 선순위 근저당 말소 가능 여부 확인")
+            clauses.append("1. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 임대인 또는 목적물의 하자로 거절될 경우, 본 계약은 무효로 하고 임대인은 계약금을 즉시 반환한다.\"")
+        if risk["debt_ratio"] > 80:                                              # 부채비율 80% 초과면
+            checklist.append("부채비율 80% 초과(깡통전세 위험) — 주변 실제 매매가·경매 낙찰가 추가 확인")
+        if risk["jeonse_ratio"] > 70:                                            # 전세가율 70% 초과면
+            checklist.append("전세가율 70% 초과 — 국토부 실거래가 공개시스템으로 최근 시세 재확인")
+        if level != "안전":                                                      # 위험 또는 주의이면
+            clauses.append("2. **선순위 말소/감액 특약**: \"임대인은 잔금 지급과 동시에 기존 근저당권을 전액 상환·말소하기로 하며, 미이행 시 계약을 해제하고 계약금을 반환한다.\"")
+        checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
+        checklist.append("잔금 당일 등기부등본 재발급 후 새로운 근저당·가압류 여부 확인")
+        checklist.append("잔금일 당일 전입신고 및 확정일자 즉시 신청")
+        clauses.append("**권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제하고 계약금을 배액 배상한다.\"")
+        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
+
+    if isinstance(tenant, dict) and "tier" in tenant:                            # 최우선변제 확인이 완료된 경우
+        header = "### [최우선변제 확인] 조건 맞춤 체크리스트 · 특약"
+        if tenant.get("old_standard"):                                           # 2023-02-21 이전 근저당이면
+            checklist.append("2023-02-21 이전 근저당 설정일 기준 옛 소액임차인 기준표 직접 확인")
+        elif not tenant["applies"]:                                              # 소액임차인 상한 초과이면
+            checklist.append("소액임차인 보증금 상한 초과 — 최우선변제 보호가 어려우므로 전세보증보험 가입 가능 여부 확인")
+        else:                                                                    # 소액임차인 해당이면
+            checklist.append("경매 시 선순위 근저당과 배당 순위 확인 (보호금액 한도 내 배당 여부 점검)")
+        checklist.append("등기부등본 을구에서 최초 근저당 설정일 정확히 재확인")
+        checklist.append("잔금일 당일 전입신고 및 확정일자 완료 (대항력·우선변제권 확보)")
+        clauses.append("1. **권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제한다.\"")
+        clauses.append("2. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 거절될 경우 본 계약은 무효로 하고 계약금을 즉시 반환한다.\"")
+        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
+
+    if kind == "조회불가":                                                       # 집주인 세금 체납 등 조회 불가 요청인 경우
+        header = "### [세금·신용 확인] 맞춤 체크리스트 · 특약"
+        checklist.append("안심전세앱에서 임대인 관련 정보 및 주변 시세 확인")
+        checklist.append("임대인에게 국세·지방세 납세증명서(완납증명서) 제시 요청")
+        checklist.append("계약 전 미납국세 열람 신청 동의 여부 확인")
+        clauses.append("1. **세금 체납 해제 특약**: \"임대인의 국세·지방세 체납 사실이 확인될 경우 임차인은 본 계약을 즉시 해제하고 임대인은 계약금을 즉시 반환한다.\"")
+        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
+
+    has_contract_word = ("계약" in message or "체크리스트" in message or "특약" in message or "PDF" in message)
+    if has_contract_word:                                                        # 계약서 PDF 또는 계약 점검 질문인 경우
+        header = "### [계약 전 점검] 맞춤 체크리스트 · 특약"
+        checklist.append("등기부등본 갑구(실소유자 일치 여부) 및 을구(근저당·신탁 여부) 확인")
+        checklist.append("건축물대장 열람으로 위반건축물·근린생활시설 여부 확인")
+        checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
+        checklist.append("잔금 당일 등기부 재확인 후 전입신고·확정일자·전세보증보험 신청")
+        clauses.append("1. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 임대인 또는 목적물의 하자로 거절될 경우, 본 계약은 무효로 하고 임대인은 계약금을 즉시 반환한다.\"")
+        clauses.append("2. **권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제하고 계약금을 배액 배상한다.\"")
+        clauses.append("3. **선순위 말소 특약**: \"임대인은 잔금 지급과 동시에 기존 근저당권을 전액 상환·말소하기로 하며, 미이행 시 계약을 해제할 수 있다.\"")
+        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
+
+    return EMPTY_SIDE_GUIDE, [], ""                                              # 단순 용어 질문이면 아직 생성하지 않는다
+
 CLASSIFY_PROMPT = """다음 질문의 종류를 한 단어로만 답해라.
 용어: 전세 용어·서류·절차·특약을 묻는 질문
 위험도: 금액으로 위험도를 계산하거나 최우선변제 여부를 묻는 질문
@@ -29,43 +97,57 @@ CLASSIFY_PROMPT = """다음 질문의 종류를 한 단어로만 답해라.
 질문: """
 
 
-def clean(text):                           # LLM 답(글자 또는 조각 리스트)을 받아 <think> 생각 부분을 지운 깔끔한 글자로 돌려줌
-    if isinstance(text, list):             # Gemini는 답을 조각 리스트로 줄 때가 있다
-        pieces = []
-        for part in text:
-            if isinstance(part, dict):
-                pieces.append(part.get("text", ""))
-            else:
-                pieces.append(str(part))
-        text = "".join(pieces)
-    if "</think>" in text:
-        text = text.split("</think>")[-1]  # 생각 과정은 버리고 뒤쪽 답만 쓴다
-    return text.strip()
+# 받는 것: LLM이 돌려준 글자 또는 조각 리스트 / 돌려주는 것: 생각 태그를 지운 깔끔한 글자
+# 왜 필요한가: Gemini의 리스트 응답과 생각 태그를 한 가지 글자 형태로 통일하기 위해
+def clean(text):
+    if text is None:                           # 빈 값이 오면
+        return ""                              # 빈 글자를 돌려준다
+    if isinstance(text, list):                 # Gemini는 답을 조각 리스트로 줄 때가 있다
+        pieces = []                            # 글자 조각을 모을 리스트
+        for part in text:                      # 조각을 하나씩 꺼낸다
+            if isinstance(part, dict):         # 딕셔너리 조각이면
+                pieces.append(part.get("text", ""))  # text 키만 꺼내 붙인다
+            else:                              # 그 외 자료형이면
+                pieces.append(str(part))       # 글자로 바꿔 붙인다
+        text = "".join(pieces)                 # 조각을 하나의 글자로 합친다
+    if "</think>" in text:                     # 생각 과정 태그가 들어 있으면
+        text = text.split("</think>")[-1]      # 생각 과정은 버리고 뒤쪽 답만 쓴다
+    return text.strip()                        # 앞뒤 공백을 정리해 돌려준다
 
 
-def risk_text(result):                                 # analyze_risk 결과(딕셔너리)를 받아 화면에 그대로 보여 줄 계산 결과 글을 돌려줌
-    hug = "가입 불가"
-    if result["hug_ok"]:
-        hug = "가입 가능"
-    lines = ["**판정: " + result["level"] + "**",
-             "- 전세가율: " + str(result["jeonse_ratio"]) + "%",
-             "- 부채비율(깡통 지표): " + str(result["debt_ratio"]) + "%",
-             "- HUG 가입 한도: " + format(result["hug_limit"], ",") + "만 원 (" + hug + ")"]
-    for reason in result["reasons"]:
-        lines.append("- " + reason)
-    if result["level"] == "위험":
-        lines.append("- **계약 보류를 권장합니다.**")  # 판정이 위험이면 LLM이 빼먹어도 항상 들어가게 한다
-    return "\n".join(lines)
+# 받는 것: analyze_risk 결과 딕셔너리 / 돌려주는 것: 화면에 보여 줄 판정·비율 요약 글자
+# 왜 필요한가: 파이썬이 계산한 숫자와 판정을 LLM이 바꾸지 않고 그대로 보여 주기 위해
+def risk_text(result):
+    hug = "가입 불가"                                                        # 기본값은 가입 불가
+    if result["hug_ok"]:                                                     # HUG 한도 이내면
+        hug = "가입 가능"                                                    # 가입 가능으로 바꾼다
+    lines = ["**판정: " + result["level"] + "**",                            # 판정 결과 줄
+             "- 전세가율: " + str(result["jeonse_ratio"]) + "%",             # 전세가율 줄
+             "- 부채비율(깡통 지표): " + str(result["debt_ratio"]) + "%",   # 부채비율 줄
+             "- HUG 가입 한도: " + format(result["hug_limit"], ",") + "만 원 (" + hug + ")"]  # 한도와 가입 여부
+    for reason in result["reasons"]:                                         # 판정 이유를 하나씩 꺼낸다
+        lines.append("- " + reason)                                          # 이유 줄 추가
+    if result["level"] == "위험":                                            # 판정이 위험이면
+        lines.append("- **계약 보류를 권장합니다.**")                        # LLM이 빼먹어도 항상 들어가게 한다
+    return "\n".join(lines)                                                  # 줄바꿈으로 합쳐 돌려준다
 
 
-def tenant_text(result):  # check_small_tenant 결과(딕셔너리)를 받아 화면에 그대로 보여 줄 계산 결과 글을 돌려줌
-    answer = "해당 안 됨"
-    if result["applies"]:
-        answer = "해당"
-    lines = ["**최우선변제 확인: " + answer + "**",
-             "- 지역 구분: " + result["tier"],
-             "- 소액임차인 보증금 상한: " + format(result["limit"], ",") + "만 원",
-             "- 먼저 받을 수 있는 금액: " + format(result["protected"], ",") + "만 원"]
-    for note in result["notes"]:
-        lines.append("- " + note)
-    return "\n".join(lines)
+# 받는 것: check_small_tenant 결과 딕셔너리 / 돌려주는 것: 화면에 보여 줄 최우선변제 요약 글자
+# 왜 필요한가: 소액임차인 해당 여부와 보호 금액을 정확히 보여 주기 위해
+def tenant_text(result):
+    if result.get("old_standard"):                                                         # 2023-02-21 이전 근저당이면 (#12)
+        lines = ["**최우선변제 확인: 확인 필요 (2023-02-21 이전 근저당)**",              # 옛 기준이라 단정하지 않는다
+                 "- 지역 구분: " + result["tier"]]                                         # 지역 구분 줄
+        for note in result["notes"]:                                                       # 안내 문구를 하나씩 꺼낸다
+            lines.append("- " + note)                                                      # 안내 문구 추가
+        return "\n".join(lines)                                                            # 줄바꿈으로 합쳐 돌려준다
+    answer = "해당 안 됨"                                                                  # 기본값은 해당 안 됨
+    if result["applies"]:                                                                  # 소액임차인 기준 이내면
+        answer = "해당"                                                                    # 해당으로 바꾼다
+    lines = ["**최우선변제 확인: " + answer + "**",                                        # 확인 결과 줄
+             "- 지역 구분: " + result["tier"],                                             # 지역 구분 줄
+             "- 소액임차인 보증금 상한: " + format(result["limit"], ",") + "만 원",        # 보증금 상한 줄
+             "- 먼저 받을 수 있는 금액: " + format(result["protected"], ",") + "만 원"]    # 최우선변제 금액 줄
+    for note in result["notes"]:                                                           # 주의 문구를 하나씩 꺼낸다
+        lines.append("- " + note)                                                          # 주의 문구 추가
+    return "\n".join(lines)                                                                # 줄바꿈으로 합쳐 돌려준다

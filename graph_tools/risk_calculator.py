@@ -20,79 +20,103 @@ CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "�
 METRO_CITIES = ["부산", "대구", "대전", "울산", "광주", "안산", "파주", "이천", "평택"]  # (시흥·남양주는 일부만 해당이라 뺌 → Day 1에 확인)
 
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구", "마포구", "양천구", "강서구", "구로구", "금천구", "영등포구", "동작구", "관악구", "서초구", "강남구", "송파구", "강동구"]
+AMBIGUOUS_GU = ["중구", "동구", "서구", "남구", "북구", "강서구"]  # 서울 외 다른 광역시에도 똑같이 있는 구 이름 (#5)
 
 NEW_STANDARD_DAY = 20230221  # 이 날짜 이전에 근저당이 설정됐으면 더 낮은 옛 기준이 적용된다
+WON_THRESHOLD = 1000000      # 100만 이상이면 만 원이 아니라 원 단위로 잘못 들어온 값으로 본다 (#11)
 
 
-def to_number(value):                   # 값을 받아 정수로 바꿔 돌려줌. 못 바꾸면 None (LLM이 "15,000" 같은 글자로 줄 때 대비)
-    text = str(value).replace(",", "")  # 쉼표를 없앤다
+# 받는 것: 숫자 또는 숫자 모양 글자 / 돌려주는 것: 만 원 단위 정수 또는 None
+# 왜 필요한가: LLM이 "15,000" 같은 글자나 원 단위 숫자를 넘겨도 만 원 단위 정수로 맞추기 위해
+def to_number(value):
+    if value is None or isinstance(value, bool):  # 빈 값이나 참/거짓은 숫자가 아니므로
+        return None                               # 못 받은 값으로 돌려준다
+    text = str(value).replace(",", "").strip()    # 쉼표와 앞뒤 공백을 없앤다
     try:
-        return int(float(text))         # "15000" → 15000
+        num = int(float(text))                    # "15000" → 15000
     except (ValueError, OverflowError):
-        return None                     # 숫자가 아니면 못 받은 값으로 취급
+        return None                               # 숫자가 아니면 못 받은 값으로 취급
+    if num >= WON_THRESHOLD:                      # 원 단위로 잘못 들어왔으면 (#11)
+        num = num // 10000                        # 만 원 단위로 바꿔서 단위 혼용 버그를 막는다
+    return num
 
 
-def to_day(text):                            # "2023-05-10" 같은 날짜 글자를 받아 20230510 숫자로 바꿔 돌려줌. 못 바꾸면 None
-    parts = re.findall(r"\d+", str(text))    # 글자 속 숫자 덩어리만 뽑는다 → ["2023", "05", "10"]
-    if len(parts) < 3:
-        return None                          # 연·월·일이 다 없으면 못 받은 값
-    year = int(parts[0])
-    month = int(parts[1])
-    day = int(parts[2])
-    if year < 1990 or month < 1 or month > 12 or day < 1 or day > 31:
-        return None                          # 말이 안 되는 날짜도 못 받은 값
-    return year * 10000 + month * 100 + day  # 숫자로 만들면 크기 비교로 앞뒤를 알 수 있다
+# 받는 것: 날짜 글자(예: "2023-05-10" 또는 "20230510") / 돌려주는 것: YYYYMMDD 정수 또는 None
+# 왜 필요한가: 근저당 설정일이 기준일(2023-02-21) 앞인지 뒤인지 숫자로 비교하기 위해
+def to_day(text):
+    if text is None:                              # 빈 값이 오면
+        return None                               # 못 받은 값으로 돌려준다
+    parts = re.findall(r"\d+", str(text))         # 글자 속 숫자 덩어리만 뽑는다 → ["2023", "05", "10"]
+    if len(parts) == 1 and len(parts[0]) == 8:    # "20230510"처럼 붙어 온 경우
+        raw = parts[0]                            # 8자리 숫자 글자를 꺼낸다
+        parts = [raw[:4], raw[4:6], raw[6:8]]     # 연·월·일로 나눈다
+    if len(parts) < 3:                            # 연·월·일이 다 없으면
+        return None                               # 못 받은 값으로 돌려준다
+    year = int(parts[0])                          # 연도 숫자
+    month = int(parts[1])                         # 월 숫자
+    day = int(parts[2])                           # 일 숫자
+    if year < 1900 or month < 1 or month > 12 or day < 1 or day > 31:  # 범위 밖 날짜면
+        return None                               # 말이 안 되는 날짜도 못 받은 값으로 취급
+    return year * 10000 + month * 100 + day       # 숫자로 만들면 크기 비교로 앞뒤를 알 수 있다
 
 
-def find_tier(region):           # 지역 이름(글자)을 받아 최우선변제 기준표의 지역 구분을 돌려줌
-    if "서울" in region:
-        return TIER_SEOUL        # "서울 관악구"
-    for city in CROWDED_CITIES:
+# 받는 것: 지역 이름 글자 / 돌려주는 것: 최우선변제 기준표의 지역 구분 이름
+# 왜 필요한가: 지역마다 소액임차인 보증금 상한과 보호 금액이 다르기 때문에
+def find_tier(region):
+    if "서울" in region:         # 서울이 들어가면
+        return TIER_SEOUL        # 서울 기준 적용 ("서울 관악구")
+    for city in CROWDED_CITIES:  # 과밀억제권역 도시 목록을 확인한다
         if city in region:
-            return TIER_CROWDED  # "수원시 팔달구"
-    for city in METRO_CITIES:
+            return TIER_CROWDED  # 예: "수원시 팔달구"
+    for city in METRO_CITIES:    # 광역시·특례 대상 도시를 확인한다
         if city in region:
-            return TIER_METRO    # "부산 중구" (서울 구 이름보다 먼저 확인해야 안 헷갈린다)
-    for gu in SEOUL_GU:
+            return TIER_METRO    # 예: "부산 중구" (서울 구 이름보다 먼저 확인해야 안 헷갈린다)
+    for gu in SEOUL_GU:          # 서울 자치구 목록을 확인한다
         if gu in region:
             return TIER_SEOUL    # "관악구"처럼 구 이름만 온 경우
-    return TIER_ETC
+    return TIER_ETC              # 그 외 지역은 기타 기준 적용
 
 
-def find_missing_risk(deposit, market_price, official_price, senior_debt):  # 네 값을 받아 빠진 값(없거나 0 이하)의 이름 목록을 돌려줌
-    missing = []
-    if deposit is None or deposit <= 0:
-        missing.append("보증금")
-    if market_price is None or market_price <= 0:
-        missing.append("매매 시세")                                         # 0이면 나누기 오류가 나니 막는다
-    if official_price is None or official_price <= 0:
-        missing.append("공시가격")
-    if senior_debt is None or senior_debt < 0:
-        missing.append("선순위 채권(근저당 채권최고액)")                    # 근저당이 없으면 0은 괜찮다
-    return missing
+# 받는 것: 보증금, 시세, 공시가격, 선순위 채권 / 돌려주는 것: 빠진 항목 이름 리스트
+# 왜 필요한가: 계산에 필요한 값이 하나라도 없으면 추정하지 않고 되묻기 위해
+def find_missing_risk(deposit, market_price, official_price, senior_debt):
+    missing = []                                                   # 빠진 항목 이름을 담을 리스트
+    if deposit is None or deposit <= 0:                            # 보증금이 없거나 0 이하이면
+        missing.append("보증금")                                   # 빠진 목록에 추가
+    if market_price is None or market_price <= 0:                  # 시세가 없거나 0 이하이면
+        missing.append("매매 시세")                                # 0이면 나누기 오류가 나니 막는다
+    if official_price is None or official_price <= 0:              # 공시가격이 없거나 0 이하이면
+        missing.append("공시가격")                                 # 빠진 목록에 추가
+    if senior_debt is None or senior_debt < 0:                     # 선순위 채권이 없거나 음수이면
+        missing.append("선순위 채권(근저당 채권최고액)")           # 근저당이 없으면 0은 괜찮다
+    return missing                                                 # 빠진 항목 리스트 돌려준다
 
 
-def judge_level(hug_ok, debt_ratio, jeonse_ratio):  # 위험 판정 규칙(기획서 5장 표). HUG 가입 가능 여부와 두 비율을 받아 위험/주의/안전을 돌려줌
-    if not hug_ok or debt_ratio > 80:
-        return "위험"                               # HUG 가입 불가 또는 부채비율 80% 초과
-    if debt_ratio > 70 or jeonse_ratio > 70:
-        return "주의"                               # 부채비율 70~80% 또는 전세가율 70% 초과
-    return "안전"
+# 받는 것: HUG 가입 가능 여부, 부채비율, 전세가율 / 돌려주는 것: "위험", "주의", "안전" 중 하나
+# 왜 필요한가: LLM 암산 실수를 막고 기획서의 파이썬 if문 규칙대로 정확히 판정하기 위해
+def judge_level(hug_ok, debt_ratio, jeonse_ratio):
+    if not hug_ok or debt_ratio > 80:         # HUG 가입 불가 또는 부채비율 80% 초과
+        return "위험"                         # 가장 높은 위험 단계 반환
+    if debt_ratio > 70 or jeonse_ratio > 70:  # 부채비율 70~80% 또는 전세가율 70% 초과
+        return "주의"                         # 주의 단계 반환
+    return "안전"                             # 위 조건에 해당 없으면 안전 반환
 
 
-def make_reasons(total, hug_limit, hug_ok, debt_ratio, jeonse_ratio):  # 계산값을 받아 "왜 그렇게 판정했는지" 이유 글 목록을 돌려줌
-    reasons = []
-    if not hug_ok:
+# 받는 것: 보증금+선순위 합계, HUG 한도, 가입 가능 여부, 부채비율, 전세가율 / 돌려주는 것: 판정 이유 문장 리스트
+# 왜 필요한가: 사용자가 왜 안전·주의·위험 판정이 나왔는지 숫자로 이해할 수 있게 하기 위해
+def make_reasons(total, hug_limit, hug_ok, debt_ratio, jeonse_ratio):
+    reasons = []                                                                                                                  # 이유 문장을 담을 리스트
+    if not hug_ok:                                                                                                                # HUG 한도를 넘었으면
         reasons.append("보증금+선순위 채권 " + format(total, ",") + "만 원이 HUG 한도 " + format(round(hug_limit), ",") + "만 원을 넘어 보증보험 가입이 어렵습니다.")
-    if debt_ratio > 80:
+    if debt_ratio > 80:                                                                                                           # 부채비율 80% 초과면
         reasons.append("부채비율이 80%를 넘어 깡통전세 위험이 큽니다.")
-    elif debt_ratio > 70:
+    elif debt_ratio > 70:                                                                                                         # 부채비율 70% 초과면
         reasons.append("부채비율이 70%를 넘었습니다.")
-    if jeonse_ratio > 70:
+    if jeonse_ratio > 70:                                                                                                         # 전세가율 70% 초과면
         reasons.append("전세가율이 70%를 넘었습니다.")
-    if len(reasons) == 0:
+    if len(reasons) == 0:                                                                                                         # 위험 신호가 하나도 없으면
         reasons.append("계산상 위험 신호는 없지만, 잔금일에 등기부를 다시 확인해야 합니다.")
-    return reasons
+    return reasons                                                                                                                # 이유 문장 리스트 돌려준다
 
 
 def analyze_risk(deposit: Optional[int] = None, market_price: Optional[int] = None,
@@ -125,39 +149,48 @@ def analyze_risk(deposit: Optional[int] = None, market_price: Optional[int] = No
             "hug_limit": round(hug_limit), "hug_ok": hug_ok, "reasons": reasons}
 
 
+# 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
+# 왜 필요한가: 소액임차인 보호 대상인지와 2023-02-21 이전 근저당 여부를 안전하게 확인하기 위해
 def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = None, mortgage_date: Optional[str] = None) -> dict:
     """소액임차인 최우선변제를 받을 수 있는지 확인한다. "최우선변제 돼?", "경매 나가도 보증금 일부는 먼저 받아?" 같은 질문에 쓴다.
-    금액은 만 원 단위 정수로 넣는다. 사용자가 말하지 않은 값(특히 근저당 설정일)은 지어내지 말고 비워 둔다.
+    금액은 만 원 단위 정수로 넣는다. 사용자가 말하지 않은 값(특히 근저당 설정일)은 지어내지 말고 비워 둔다. 근저당이 없으면 "없음"으로 넣는다.
 
     Args:
         region: 집이 있는 지역 (시·구 이름만. 예: 수원시 팔달구, 서울 관악구)
         deposit: 전세 보증금
-        mortgage_date: 근저당 설정일 (예: 2023-05-10). 등기부 을구에 적혀 있다
+        mortgage_date: 근저당 설정일 (예: 2023-05-10) 또는 근저당이 없으면 "없음"
     """
-    deposit = to_number(deposit)
-    day = to_day(mortgage_date)
-    missing = []
-    if not region:
+    deposit = to_number(deposit)                                          # 보증금을 만 원 단위 정수로 변환
+    no_mortgage = mortgage_date is not None and ("없" in str(mortgage_date) or str(mortgage_date).strip() == "0")  # 근저당 없음 여부 (#3)
+    day = to_day(mortgage_date)                                           # 날짜 글자를 숫자로 변환
+    missing = []                                                          # 빠진 항목을 모을 리스트
+    if not region:                                                        # 지역이 비어 있으면
         missing.append("지역(시·구)")
-    if deposit is None or deposit <= 0:
+    elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
+        missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
+    if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
         missing.append("보증금")
-    if day is None:
-        missing.append("근저당 설정일")
-    if len(missing) > 0:
-        return {"missing": missing}  # 값이 빠지면 계산하지 않고 되묻기로 보낸다
+    if day is None and not no_mortgage:                                   # 날짜도 없고 근저당 없음도 아니면 (#3)
+        missing.append("근저당 설정일(없으면 '없음')")
+    if len(missing) > 0:                                                  # 하나라도 빠졌으면
+        return {"missing": missing}                                       # 계산하지 않고 되묻기로 보낸다
 
-    tier = find_tier(str(region))        # 지역 구분 찾기
-    limit = SMALL_TENANT_TABLE[tier][0]  # 소액임차인 보증금 상한
-    money = SMALL_TENANT_TABLE[tier][1]  # 먼저 받는 금액
-    applies = deposit <= limit           # 보증금이 상한 이하여야 소액임차인
-    protected = 0
-    if applies:
-        protected = min(deposit, money)  # 보증금이 더 작으면 보증금까지만
+    tier = find_tier(str(region))                                         # 지역 구분 찾기
+    if not no_mortgage and day < NEW_STANDARD_DAY:                        # 2023-02-21 이전 근저당이면 옛 기준이므로 (#12)
+        old_notes = ["근저당 설정일이 2023-02-21 이전이라 옛 시행령 기준이 적용됩니다. 현재 기준보다 보호 금액이 낮을 수 있으므로 직접 확인이 필요합니다."]
+        return {"tier": tier, "limit": 0, "applies": False, "protected": 0, "old_standard": True, "notes": old_notes}
+
+    limit = SMALL_TENANT_TABLE[tier][0]                                   # 소액임차인 보증금 상한
+    money = SMALL_TENANT_TABLE[tier][1]                                   # 먼저 받는 금액
+    applies = deposit <= limit                                            # 보증금이 상한 이하여야 소액임차인
+    protected = 0                                                         # 보호 금액 초기값
+    if applies:                                                           # 기준 이내이면
+        protected = min(deposit, money)                                   # 보증금이 더 작으면 보증금까지만
 
     notes = ["실제 받는 금액은 경매 결과에 따라 달라질 수 있고, 기준표는 시행령 개정으로 바뀔 수 있습니다."]
-    if day < NEW_STANDARD_DAY:  # 옛 기준은 계산하지 않고 "확인 필요"라고만 안내한다
-        notes.append("근저당이 2023-02-21 이전에 설정돼 더 낮은 옛 기준이 적용됩니다. 위 금액보다 낮을 수 있으니 확인이 필요합니다.")
-    return {"tier": tier, "limit": limit, "applies": applies, "protected": protected, "notes": notes}
+    if no_mortgage:                                                       # 근저당이 없는 집이면 (#3)
+        notes.append("선순위 근저당이 없다면 경매에서 근저당과 배당 순서를 다툴 일이 없습니다.")
+    return {"tier": tier, "limit": limit, "applies": applies, "protected": protected, "old_standard": False, "notes": notes}
 
 
 TOOLS = [search_docs, analyze_risk, check_small_tenant]  # LLM에게 알려 줄 도구 3개 (함수 이름·설명문이 LLM에게 전달된다)
