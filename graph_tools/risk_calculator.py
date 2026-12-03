@@ -124,7 +124,7 @@ def make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_
     if not hug_90_ok:                                                                                                             # HUG 90% 조건에 걸렸으면
         reasons.append("보증금+선순위 채권 " + format(total, ",") + "만 원이 HUG 한도(주택가격의 90%) " + format(round(hug_limit), ",") + "만 원을 넘어 보증보험 가입이 어렵습니다.")
     if not hug_60_ok:                                                                                                             # HUG 60% 선순위 조건에 걸렸으면
-        reasons.append("선순위 채권 " + format(senior_debt, ",") + "만 원이 주택가격의 60%(" + format(round(senior_limit), ",") + "만 원)를 넘어 HUG 보증보험 가입이 어렵습니다.")
+        reasons.append("선순위 채권 " + format(senior_debt, ",") + "만 원이 HUG 선순위 한도(" + format(round(senior_limit), ",") + "만 원, 보증한도의 60%)를 넘어 HUG 보증보험 가입이 어렵습니다.")
     if debt_ratio > 80:                                                                                                           # 부채비율 80% 초과면
         reasons.append("부채비율이 80%를 넘어 깡통전세 위험이 큽니다. (공식 법령 규칙이 아니라 전세 위험도 판단에 흔히 쓰는 경고 기준입니다.)")
     elif debt_ratio > 70:                                                                                                         # 부채비율 70% 초과면
@@ -161,7 +161,7 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
     if house_kind == "빌라·단독·다가구":                                           # 빌라·단독·다가구는
         hug_house_price = official_price * 140 / 100                               # 공시가격 × 140%를 HUG 주택가격으로 쓴다 (#13)
     hug_limit = hug_house_price * 90 / 100                                         # 가입 조건 ①: 주택가격 × 90%
-    senior_limit = hug_house_price * 60 / 100                                      # 가입 조건 ②: 선순위 채권 ≤ 주택가격 × 60%
+    senior_limit = hug_limit * 60 / 100                                            # 가입 조건 ②: 선순위 채권 ≤ (주택가격 × 90%) × 60% (더 엄격한 기준 적용)
     total = deposit + senior_debt                                                  # 보증금 + 선순위 채권
     hug_90_ok = total <= hug_limit                                                 # 90% 한도 통과 여부
     hug_60_ok = senior_debt <= senior_limit                                        # 60% 한도 통과 여부
