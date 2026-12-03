@@ -108,8 +108,9 @@ def format_tool_log(name, args, result):
             return "최우선변제 확인 도구(check_small_tenant): " + missing_text + " 값이 빠져 확인하지 않고 사용자에게 다시 물어봤습니다."
         return name + ": " + missing_text + " 값이 부족해 사용자에게 다시 물어봤습니다."
     if name == "analyze_risk":                                                    # 위험도 계산 도구 로그
-        return ("위험도 계산 도구(analyze_risk): 보증금 " + str(args.get("deposit", "?")) + "만 원, 시세 " +
-                str(args.get("market_price", "?")) + "만 원, 공시가 " + str(args.get("official_price", "?")) +
+        return ("위험도 계산 도구(analyze_risk): 집 종류(" + result.get("house_type", str(args.get("house_type", "?"))) +
+                "), 보증금 " + str(args.get("deposit", "?")) + "만 원, 시세 " +
+                str(args.get("market_price", "?")) + "만 원, 공시가 " + str(args.get("official_price", "없음")) +
                 "만 원, 선순위 " + str(args.get("senior_debt", "?")) + "만 원으로 계산해 '" + result["level"] +
                 "'(전세가율 " + str(result["jeonse_ratio"]) + "%, 부채비율 " + str(result["debt_ratio"]) + "%)으로 판정했습니다.")
     if name == "check_small_tenant":                                              # 최우선변제 도구 로그

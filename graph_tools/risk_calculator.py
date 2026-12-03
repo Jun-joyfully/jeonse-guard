@@ -77,15 +77,30 @@ def find_tier(region):
     return TIER_ETC              # 그 외 지역은 기타 기준 적용
 
 
-# 받는 것: 보증금, 시세, 공시가격, 선순위 채권 / 돌려주는 것: 빠진 항목 이름 리스트
-# 왜 필요한가: 계산에 필요한 값이 하나라도 없으면 추정하지 않고 되묻기 위해
-def find_missing_risk(deposit, market_price, official_price, senior_debt):
+# 받는 것: 집 종류 글자 / 돌려주는 것: "아파트·오피스텔", "빌라·단독·다가구", 또는 None
+# 왜 필요한가: HUG 주택가격 계산 기준(시세 vs 공시가격 140%)을 집 종류에 따라 나누기 위해 (#13)
+def normalize_house_type(house_type):
+    if not house_type:                                              # 빈 값이 들어오면
+        return None                                                 # 못 받은 값으로 돌려준다
+    text = str(house_type)                                          # 글자로 맞춘다
+    if "아파트" in text or "오피스텔" in text:                      # 아파트 또는 오피스텔이면
+        return "아파트·오피스텔"                                    # 시세 기준 집 종류 반환
+    if "빌라" in text or "다세대" in text or "연립" in text or "단독" in text or "다가구" in text:
+        return "빌라·단독·다가구"                                   # 공시가 140% 기준 집 종류 반환
+    return None                                                     # 구분할 수 없으면 되묻기 대상으로 본다
+
+
+# 받는 것: 집 종류, 보증금, 시세, 공시가격, 선순위 채권 / 돌려주는 것: 빠진 항목 이름 리스트
+# 왜 필요한가: 계산에 필요한 값이 하나라도 없으면 추정하지 않고 되묻기 위해 (아파트·오피스텔은 공시가 생략 가능)
+def find_missing_risk(house_kind, deposit, market_price, official_price, senior_debt):
     missing = []                                                   # 빠진 항목 이름을 담을 리스트
+    if house_kind is None:                                         # 집 종류가 없거나 불명확하면 (#13)
+        missing.append("집 종류(아파트·오피스텔 / 빌라·단독·다가구)")
     if deposit is None or deposit <= 0:                            # 보증금이 없거나 0 이하이면
         missing.append("보증금")                                   # 빠진 목록에 추가
     if market_price is None or market_price <= 0:                  # 시세가 없거나 0 이하이면
         missing.append("매매 시세")                                # 0이면 나누기 오류가 나니 막는다
-    if official_price is None or official_price <= 0:              # 공시가격이 없거나 0 이하이면
+    if house_kind == "빌라·단독·다가구" and (official_price is None or official_price <= 0):  # 빌라 등은 공시가격이 꼭 필요 (#13)
         missing.append("공시가격")                                 # 빠진 목록에 추가
     if senior_debt is None or senior_debt < 0:                     # 선순위 채권이 없거나 음수이면
         missing.append("선순위 채권(근저당 채권최고액)")           # 근저당이 없으면 0은 괜찮다
@@ -102,16 +117,18 @@ def judge_level(hug_ok, debt_ratio, jeonse_ratio):
     return "안전"                             # 위 조건에 해당 없으면 안전 반환
 
 
-# 받는 것: 보증금+선순위 합계, HUG 한도, 가입 가능 여부, 부채비율, 전세가율 / 돌려주는 것: 판정 이유 문장 리스트
-# 왜 필요한가: 사용자가 왜 안전·주의·위험 판정이 나왔는지 숫자로 이해할 수 있게 하기 위해
-def make_reasons(total, hug_limit, hug_ok, debt_ratio, jeonse_ratio):
+# 받는 것: 합계, 선순위, HUG 90% 한도, 60% 한도, 두 조건 통과 여부, 두 비율 / 돌려주는 것: 판정 이유 문장 리스트
+# 왜 필요한가: 사용자가 어떤 HUG 조건과 비율 기준에 걸렸는지 근거와 함께 이해할 수 있게 하기 위해 (#13)
+def make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio):
     reasons = []                                                                                                                  # 이유 문장을 담을 리스트
-    if not hug_ok:                                                                                                                # HUG 한도를 넘었으면
-        reasons.append("보증금+선순위 채권 " + format(total, ",") + "만 원이 HUG 한도 " + format(round(hug_limit), ",") + "만 원을 넘어 보증보험 가입이 어렵습니다.")
+    if not hug_90_ok:                                                                                                             # HUG 90% 조건에 걸렸으면
+        reasons.append("보증금+선순위 채권 " + format(total, ",") + "만 원이 HUG 한도(주택가격의 90%) " + format(round(hug_limit), ",") + "만 원을 넘어 보증보험 가입이 어렵습니다.")
+    if not hug_60_ok:                                                                                                             # HUG 60% 선순위 조건에 걸렸으면
+        reasons.append("선순위 채권 " + format(senior_debt, ",") + "만 원이 주택가격의 60%(" + format(round(senior_limit), ",") + "만 원)를 넘어 HUG 보증보험 가입이 어렵습니다.")
     if debt_ratio > 80:                                                                                                           # 부채비율 80% 초과면
-        reasons.append("부채비율이 80%를 넘어 깡통전세 위험이 큽니다.")
+        reasons.append("부채비율이 80%를 넘어 깡통전세 위험이 큽니다. (공식 법령 규칙이 아니라 전세 위험도 판단에 흔히 쓰는 경고 기준입니다.)")
     elif debt_ratio > 70:                                                                                                         # 부채비율 70% 초과면
-        reasons.append("부채비율이 70%를 넘었습니다.")
+        reasons.append("부채비율이 70%를 넘었습니다. (공식 법령 규칙이 아니라 흔히 쓰는 경고 기준입니다.)")
     if jeonse_ratio > 70:                                                                                                         # 전세가율 70% 초과면
         reasons.append("전세가율이 70%를 넘었습니다.")
     if len(reasons) == 0:                                                                                                         # 위험 신호가 하나도 없으면
@@ -119,34 +136,42 @@ def make_reasons(total, hug_limit, hug_ok, debt_ratio, jeonse_ratio):
     return reasons                                                                                                                # 이유 문장 리스트 돌려준다
 
 
-def analyze_risk(deposit: Optional[int] = None, market_price: Optional[int] = None,
+def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None, market_price: Optional[int] = None,
                  official_price: Optional[int] = None, senior_debt: Optional[int] = None) -> dict:
     """전세 보증금의 위험도를 계산해 '안전/주의/위험'으로 판정한다. "이 집 안전해?", "깡통전세 아닐까?", "보증보험 될까?" 같은 질문에 쓴다.
     금액은 모두 만 원 단위 정수로 넣는다 (1억 5천만 원 = 15000). 사용자가 말하지 않은 값은 지어내지 말고 비워 둔다.
 
     Args:
+        house_type: 집 종류 ("아파트·오피스텔" 또는 "빌라·단독·다가구")
         deposit: 전세 보증금
         market_price: 주변 매매 시세
-        official_price: 공시가격
+        official_price: 공시가격 (아파트·오피스텔이면 비워 두어도 됨)
         senior_debt: 선순위 채권 (등기부 근저당 채권최고액 등). 없으면 0
     """
-    deposit = to_number(deposit)     # 먼저 전부 숫자로 바꾼다
+    house_kind = normalize_house_type(house_type)                                  # 집 종류를 두 가지 기준으로 정리 (#13)
+    deposit = to_number(deposit)                                                   # 먼저 전부 숫자로 바꾼다
     market_price = to_number(market_price)
     official_price = to_number(official_price)
     senior_debt = to_number(senior_debt)
-    missing = find_missing_risk(deposit, market_price, official_price, senior_debt)
+    missing = find_missing_risk(house_kind, deposit, market_price, official_price, senior_debt)
     if len(missing) > 0:
-        return {"missing": missing}  # 값이 빠지면 계산하지 않고 이것만 돌려준다 → 되묻기
+        return {"missing": missing}                                                # 값이 빠지면 계산하지 않고 이것만 돌려준다 → 되묻기
 
-    hug_limit = official_price * 126 / 100       # 126% 룰: HUG 가입 한도 = 공시가격 × 1.26
-    total = deposit + senior_debt                # 보증금 + 선순위 채권
-    hug_ok = total <= hug_limit                  # 한도 이하여야 HUG 가입 가능
-    debt_ratio = total * 100 / market_price      # 부채비율(깡통 지표). 곱하기를 먼저 해서 소수 오차를 줄인다
-    jeonse_ratio = deposit * 100 / market_price  # 전세가율
+    hug_house_price = market_price                                                 # 아파트·오피스텔은 시세를 그대로 HUG 주택가격으로 쓴다
+    if house_kind == "빌라·단독·다가구":                                           # 빌라·단독·다가구는
+        hug_house_price = official_price * 140 / 100                               # 공시가격 × 140%를 HUG 주택가격으로 쓴다 (#13)
+    hug_limit = hug_house_price * 90 / 100                                         # 가입 조건 ①: 주택가격 × 90%
+    senior_limit = hug_house_price * 60 / 100                                      # 가입 조건 ②: 선순위 채권 ≤ 주택가격 × 60%
+    total = deposit + senior_debt                                                  # 보증금 + 선순위 채권
+    hug_90_ok = total <= hug_limit                                                 # 90% 한도 통과 여부
+    hug_60_ok = senior_debt <= senior_limit                                        # 60% 한도 통과 여부
+    hug_ok = hug_90_ok and hug_60_ok                                               # 두 조건을 모두 만족해야 HUG 가입 가능
+    debt_ratio = total * 100 / market_price                                        # 부채비율(깡통 지표). 곱하기를 먼저 해서 소수 오차를 줄인다
+    jeonse_ratio = deposit * 100 / market_price                                    # 전세가율
     level = judge_level(hug_ok, debt_ratio, jeonse_ratio)
-    reasons = make_reasons(total, hug_limit, hug_ok, debt_ratio, jeonse_ratio)
-    return {"level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
-            "hug_limit": round(hug_limit), "hug_ok": hug_ok, "reasons": reasons}
+    reasons = make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio)
+    return {"house_type": house_kind, "level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
+            "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok, "reasons": reasons}
 
 
 # 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록

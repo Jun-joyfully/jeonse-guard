@@ -6,7 +6,7 @@ SYSTEM_PROMPT = """너는 첫 전세를 구하는 사회초년생을 돕는 '전
 3. 값이 없으면 추정하지 말고 되묻는다.
 4. 문서에 없는 내용은 모른다고 답한다."""
 
-DISCLAIMER = "\n\n---\n※ 변호사 자문이 아닌 공식 자료 기반 정보 안내입니다. 대한법률구조공단(132)·HUG 전세피해지원센터에서 확인하세요. (자료 기준일: 2026-11)"
+DISCLAIMER = "\n\n---\n※ 변호사 자문이 아닌 공식 자료 기반 정보 안내입니다. 대한법률구조공단(132)·HUG 전세피해지원센터에서 확인하세요. (자료 기준: 안내서 2025.8~9, 법령 2026.7.1 시행, HUG 2026.12 확인)"
 
 LEVEL_GUIDE = {  # 판정별로 답변에 꼭 넣을 내용
     "안전": "기본 체크리스트를 알려주고, 안전해도 잔금일에 등기부를 다시 확인하라고 안내해라.",
@@ -119,12 +119,14 @@ def clean(text):
 # 왜 필요한가: 파이썬이 계산한 숫자와 판정을 LLM이 바꾸지 않고 그대로 보여 주기 위해
 def risk_text(result):
     hug = "가입 불가"                                                        # 기본값은 가입 불가
-    if result["hug_ok"]:                                                     # HUG 한도 이내면
+    if result["hug_ok"]:                                                     # HUG 두 조건을 모두 통과하면
         hug = "가입 가능"                                                    # 가입 가능으로 바꾼다
     lines = ["**판정: " + result["level"] + "**",                            # 판정 결과 줄
+             "- 집 종류: " + result.get("house_type", "미지정"),             # 집 종류 줄 (#13)
              "- 전세가율: " + str(result["jeonse_ratio"]) + "%",             # 전세가율 줄
              "- 부채비율(깡통 지표): " + str(result["debt_ratio"]) + "%",   # 부채비율 줄
-             "- HUG 가입 한도: " + format(result["hug_limit"], ",") + "만 원 (" + hug + ")"]  # 한도와 가입 여부
+             "- HUG 가입 한도(90%): " + format(result["hug_limit"], ",") + "만 원 (" + hug + ")",
+             "- HUG 선순위 한도(60%): " + format(result.get("senior_limit", 0), ",") + "만 원"]
     for reason in result["reasons"]:                                         # 판정 이유를 하나씩 꺼낸다
         lines.append("- " + reason)                                          # 이유 줄 추가
     if result["level"] == "위험":                                            # 판정이 위험이면
