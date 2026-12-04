@@ -167,6 +167,8 @@ def find_missing_tenant(region, deposit, day, no_mortgage):
         missing.append("지역(시·구)")
     elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
         missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
+    elif str(region).strip().endswith("구") and " " not in str(region).strip() and find_tier(str(region)) == TIER_ETC:  # 어느 시인지 모르는 구 이름만 온 경우
+        missing.append("시 이름(예: 수원 " + str(region).strip() + ")")                  # 추정하지 않고 시 이름을 되묻는다
     if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
         missing.append("보증금")
     if day is None and not no_mortgage:                                   # 날짜도 없고 근저당 없음도 아니면 (#3)

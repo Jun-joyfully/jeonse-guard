@@ -49,7 +49,7 @@ def finish(state, body, steps, tools, tool_logs=None, level=None):
 
 
 QUESTION_WORDS = ["?", "알려", "뭐", "어떻게", "왜", "줘"]                                       # 이런 말이 있으면 되묻기 답이 아니라 새 질문이다
-ANSWER_WORDS = ["서울", "아파트", "오피스텔", "빌라", "다세대", "연립", "단독", "다가구", "없음"]  # 되묻기 답에 자주 나오는 말 (집 종류·시도·근저당 없음)
+ANSWER_WORDS = ["서울", "아파트", "오피스텔", "빌라", "다세대", "연립", "단독", "다가구", "없"]  # 되묻기 답에 자주 나오는 말 (집 종류·시도·근저당 "없음/없어")
 PLACES = SEOUL_GU + AMBIGUOUS_GU + CROWDED_CITIES + METRO_CITIES                                 # 지역 이름 목록 (risk_calculator.py의 목록을 이어 붙인다)
 
 
@@ -68,6 +68,8 @@ def is_short_answer(question):
     for place in PLACES:                                                                     # 지역 이름이 들어 있으면
         if place in text:
             return True
+    if text.endswith("구"):                                                                  # "영통구"처럼 구 이름만 답한 경우
+        return True
     for char in text:                                                                        # 글자를 하나씩 확인한다
         if char.isdigit():                                                                   # 숫자(날짜·금액)가 들어 있으면
             return True
