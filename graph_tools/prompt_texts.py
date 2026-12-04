@@ -51,7 +51,7 @@ def risk_guide(risk):
     checklist = []                                                               # 네모박스 체크리스트 항목을 모을 리스트
     clauses = []                                                                 # 상황별 추천 특약 문구를 모을 리스트
     if not risk["hug_ok"]:                                                       # HUG 126% 한도를 넘었으면
-        checklist.append("HUG 전세보증금반환보증 가입 거절 사유(126% 초과) 확인 및 계약 보류 검토")
+        checklist.append("HUG 가입 조건(주택가격 90% 한도 또는 선순위 60%) 미충족 — 계약 보류 검토")
         checklist.append("임대인에게 보증금 감액 또는 선순위 근저당 말소 가능 여부 확인")
         clauses.append(CLAUSE_HUG)
     if risk["debt_ratio"] > 80:                                                  # 부채비율 80% 초과면
