@@ -6,7 +6,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
-from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number
+from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
 from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, clean, risk_text, tenant_text, build_side_guide
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
@@ -48,18 +48,30 @@ def finish(state, body, steps, tools, tool_logs=None, level=None):
             "tool_logs": state.get("tool_logs", []) + tool_logs, "level": level}
 
 
-# 받는 것: 사용자 입력 글 / 돌려주는 것: 날짜·금액을 짧게 답한 입력이면 True
-# 왜 필요한가: 되묻기에 대한 답("2024-01-01", "근저당 없음")과 새 질문("특약 문구 알려줘")을 구별하기 위해
+QUESTION_WORDS = ["?", "알려", "뭐", "어떻게", "왜", "줘"]                                       # 이런 말이 있으면 되묻기 답이 아니라 새 질문이다
+ANSWER_WORDS = ["서울", "아파트", "오피스텔", "빌라", "다세대", "연립", "단독", "다가구", "없음"]  # 되묻기 답에 자주 나오는 말 (집 종류·시도·근저당 없음)
+PLACES = SEOUL_GU + AMBIGUOUS_GU + CROWDED_CITIES + METRO_CITIES                                 # 지역 이름 목록 (risk_calculator.py의 목록을 이어 붙인다)
+
+
+# 받는 것: 사용자 입력 글 / 돌려주는 것: 되묻기에 대한 짧은 답(날짜·금액·집 종류·지역)이면 True
+# 왜 필요한가: 되묻기에 대한 답("2024-01-01", "빌라야", "서울 중구")과 새 질문("특약 문구 알려줘")을 구별하기 위해
 def is_short_answer(question):
     text = question.strip()                                                                  # 앞뒤 공백을 없앤다
     if len(text) > 25:                                                                       # 길면 새 질문으로 본다
         return False
-    if "없음" in text:                                                                       # "근저당 없음" 같은 답이면
-        return True
+    for word in QUESTION_WORDS:                                                              # 질문하는 말이 있으면
+        if word in text:
+            return False                                                                     # 새 질문으로 본다
+    for word in ANSWER_WORDS:                                                                # 집 종류·시도·"없음"이 들어 있으면
+        if word in text:
+            return True
+    for place in PLACES:                                                                     # 지역 이름이 들어 있으면
+        if place in text:
+            return True
     for char in text:                                                                        # 글자를 하나씩 확인한다
         if char.isdigit():                                                                   # 숫자(날짜·금액)가 들어 있으면
             return True
-    return False                                                                             # 숫자도 없고 "없음"도 없으면 새 질문으로 본다
+    return False                                                                             # 어디에도 해당하지 않으면 새 질문으로 본다
 
 
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 질문 종류(용어·위험도·조회불가)가 담긴 상태 딕셔너리
