@@ -7,7 +7,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
 from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
-from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, clean, risk_text, tenant_text, build_side_guide
+from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, CHECK_QUERY, clean, risk_text, tenant_text, build_side_guide, safe_clauses
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
@@ -76,6 +76,22 @@ def is_short_answer(question):
     return False                                                                             # 어디에도 해당하지 않으면 새 질문으로 본다
 
 
+# 받는 것: 사용자 질문 글 / 돌려주는 것: 말만 보고 분명하면 질문 종류, 애매하면 빈 글자
+# 왜 필요한가: 분명한 질문은 LLM 분류 호출을 건너뛰어 시간과 무료 한도(분당·하루)를 아끼기 위해
+def quick_kind(question):
+    has_number = False                                                                       # 숫자(금액)가 있는지
+    for char in question:
+        if char.isdigit():
+            has_number = True
+    if "조회" in question and ("체납" in question or "신용" in question):                    # 남의 세금·신용 조회 요청
+        return "조회불가"
+    if has_number and ("안전" in question or "최우선" in question or "깡통" in question):    # 금액을 주고 판정을 묻는 질문
+        return "위험도"
+    if not has_number and ("뜻" in question or "특약" in question or "체크리스트" in question):  # 용어·서류 질문
+        return "용어"
+    return ""                                                                                # 애매하면 LLM에게 맡긴다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 질문 종류(용어·위험도·조회불가)가 담긴 상태 딕셔너리
 # 왜 필요한가: 질문 성격에 따라 문서 검색·도구 계산·거절 안내로 흐름을 나누고, 되묻는 중에도 다른 질문으로 빠져나올 수 있게 하기 위해
 def classify(state):
@@ -83,6 +99,8 @@ def classify(state):
     kind = state.get("kind", "")                                                             # 직전 대화의 질문 종류를 꺼낸다
     keep_kind = state.get("waiting") and is_short_answer(state["question"])                  # 되묻기에 대한 짧은 답이면 종류를 그대로 둔다 (LLM 호출도 아낀다)
     if not keep_kind:                                                                        # 새 질문이면 되묻는 중이어도 매번 새로 분류한다
+        kind = quick_kind(state["question"])                                                # 분명한 질문은 바로 정한다
+    if not keep_kind and kind == "":                                                        # 애매할 때만 LLM에게 묻는다
         answer = ask_llm(CLASSIFY_PROMPT + state["question"])                                # LLM에게 질문 종류를 물어본다
         kind = "용어"                                                                        # 애매하면 문서 답변으로 정한다
         if "조회불가" in answer:                                                             # 개인 정보 조회 요구면
@@ -102,15 +120,39 @@ def route_kind(state):
     return "rag_answer"              # 나머지는 문서 검색 답변 노드로 이동
 
 
+# 받는 것: 대화 기록 리스트 / 돌려주는 것: 바로 앞 AI 답의 앞부분 500자 (없으면 빈 글자)
+# 왜 필요한가: "내일 계약해" 같은 이어지는 질문에서 앞의 위험 판정을 잊지 않게 하기 위해
+def last_answer(messages):
+    text = ""                                                                                  # 앞 답이 없으면 빈 글자
+    for message in messages:                                                                   # 대화를 처음부터 훑는다
+        if message["role"] == "assistant":                                                     # AI가 한 말이면
+            text = message["content"]                                                          # 가장 마지막 것이 남는다
+    return text[:500]                                                                          # 판정이 적힌 앞부분만 쓴다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 문서 근거 기반 설명이 담긴 완료 상태
-# 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각만으로 쉽게 설명하기 위해
+# 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각과 앞 대화를 근거로 쉽게 설명하기 위해
 def rag_answer(state):
-    query = state["question"][:60]                                                             # 로그에 남길 짧은 검색어
-    docs = search_docs(state["question"])                                                      # 공식 안내서에서 비슷한 조각 3개를 찾는다
-    prompt = (SYSTEM_PROMPT + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n안내서 조각에 있는 내용만 근거로 답하고, 끝에 출처(문서명·쪽수)를 적어라.")
-    log = format_tool_log("search_docs", {"query": query}, docs)                               # 검색 도구 상세 로그 생성
-    return finish(state, ask_llm(prompt), ["문서 검색: search_docs", "답변 작성"], ["search_docs"], [log])
+    query = state["question"]                                                                  # 보통은 질문 그대로 검색한다
+    if "체크리스트" in query or "특약 문구" in query:                                          # 계약 전 점검 질문이면
+        query = CHECK_QUERY                                                                    # 생활 특약이 안 걸리는 검색어로 바꾼다
+    docs = search_docs(query)                                                                  # 공식 안내서에서 비슷한 조각 3개를 찾는다
+    logs = [format_tool_log("search_docs", {"query": query[:60]}, docs)]                       # 검색 도구 상세 로그 생성
+    guide = "안내서 조각에 있는 내용만 근거로 짧게 답하고, 끝에 출처(문서명·쪽수)를 적어라."
+    if "특약" in state["question"]:                                                            # 특약을 물으면 보증금 보호 특약도 찾는다
+        more = search_docs(LEVEL_QUERY["위험"])                                                # 근저당 말소·담보권 설정 금지 조각
+        docs = docs + "\n\n" + more
+        logs.append(format_tool_log("search_docs", {"query": LEVEL_QUERY["위험"]}, more))
+    before = last_answer(state["messages"])                                                    # 앞에서 한 답
+    history = ""
+    if before != "":                                                                           # 이어지는 질문이면
+        history = "\n\n[앞 대화]\n" + before
+        guide = guide + " 앞 대화의 판정이 '위험'이면 계약 보류를 권장한다고 맨 먼저 다시 말해라."
+    prompt = SYSTEM_PROMPT + history + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] + "\n\n" + guide + NO_CLAUSE_GUIDE
+    body = ask_llm(prompt)
+    if "특약" in state["question"]:                                                            # 검증한 특약 문구를 붙인다
+        body = body + "\n\n" + safe_clauses()
+    return finish(state, body, ["문서 검색: search_docs", "답변 작성"], ["search_docs"], logs)
 
 
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 거절 안내와 대안이 담긴 완료 상태
@@ -284,11 +326,14 @@ def answer_by_level(state):
     if summary != "":                                                                 # 계산 결과가 있을 때만
         calc_block = "\n\n[도구 계산 결과]\n" + summary                               # 계산 결과 블록을 만든다
     prompt = (SYSTEM_PROMPT + calc_block + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. 끝에 출처(문서명·쪽수)를 적어라.")
+              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. "
+              "계산 결과는 화면 위에 이미 보여 주니 다시 나열하지 말고 짧게 답해라. 끝에 출처(문서명·쪽수)를 적어라." + NO_CLAUSE_GUIDE)
     explanation = ask_llm(prompt)                                                     # 안내서 근거로 설명문을 만든다
     body = explanation                                                                # 계산 요약이 없으면 설명만 쓴다
     if summary != "":                                                                 # 계산 요약이 있으면
         body = summary + "\n\n" + explanation                                         # 요약 아래에 설명을 붙인다
+    if level == "위험" or level == "주의":                                            # 위험 신호가 있으면 검증한 특약을 붙인다
+        body = body + "\n\n" + safe_clauses()
     new_steps = ["문서 검색: search_docs", "답변 작성"]                               # 기본 추가 단계
     if level != "없음":                                                               # 위험도 계산을 했을 때만
         new_steps = ["판정: " + level] + new_steps                                    # 판정 단계를 맨 앞에 적는다
