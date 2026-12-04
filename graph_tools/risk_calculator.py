@@ -20,6 +20,7 @@ CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "�
 METRO_CITIES = ["부산", "대구", "대전", "울산", "광주", "안산", "파주", "이천", "평택"]  # (시흥·남양주는 일부만 해당이라 뺌 → Day 1에 확인)
 
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구", "마포구", "양천구", "강서구", "구로구", "금천구", "영등포구", "동작구", "관악구", "서초구", "강남구", "송파구", "강동구"]
+GUN_ETC = ["강화", "옹진", "기장", "달성", "군위", "울주"]  # 과밀억제권역·광역시에서 빠지는 군 지역 → '그 밖의 지역' 기준 (인천 강화·옹진, 부산 기장, 대구 달성·군위, 울산 울주)
 AMBIGUOUS_GU = ["중구", "동구", "서구", "남구", "북구", "강서구"]  # 서울 외 다른 광역시에도 똑같이 있는 구 이름 (#5)
 
 DONG_NOTES = {  # 동에 따라 과밀억제권역 여부가 달라지는 지역 → 확인 안내 (수도권정비계획법 시행령 별표 1, 이슈 #4)
@@ -71,8 +72,9 @@ def to_day(text):
 def find_tier(region):
     if "서울" in region:         # 서울이 들어가면
         return TIER_SEOUL        # 서울 기준 적용 ("서울 관악구")
-    if "강화" in region or "옹진" in region:  # 인천 강화군·옹진군은 군 지역이라 과밀억제권역에서 제외 (이슈 #4)
-        return TIER_ETC          # 그 밖의 지역 기준 적용
+    for gun in GUN_ETC:          # 광역시 안의 군 지역은 광역시 기준에서 제외된다 (이슈 #4)
+        if gun in region:
+            return TIER_ETC      # 그 밖의 지역 기준 적용 (예: "부산 기장군")
     for city in CROWDED_CITIES:  # 과밀억제권역 도시 목록을 확인한다
         if city in region:
             return TIER_CROWDED  # 예: "수원시 팔달구"
@@ -92,8 +94,9 @@ def region_notes(region):
     for name in DONG_NOTES:                                      # 동에 따라 달라지는 지역을 하나씩 확인한다
         if name in region:                                       # 입력한 지역에 그 이름이 들어 있으면
             notes.append(DONG_NOTES[name])                       # 확인 필요 안내를 추가한다
-    if "강화" in region or "옹진" in region:                     # 강화군·옹진군이면
-        notes.append("인천 강화군·옹진군은 과밀억제권역에서 제외되어 '그 밖의 지역' 기준으로 계산했습니다.")
+    for gun in GUN_ETC:                                          # 광역시 안의 군 지역이면
+        if gun in region:
+            notes.append("광역시 안의 군 지역(강화·옹진·기장·달성·군위·울주)은 광역시·과밀억제권역 기준에서 제외되어 '그 밖의 지역' 기준으로 계산했습니다.")
     return notes
 
 

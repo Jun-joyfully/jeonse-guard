@@ -128,8 +128,8 @@ CLASSIFY_PROMPT = """다음 질문의 종류를 한 단어로만 답해라.
 질문: """
 
 
-# 받는 것: LLM이 돌려준 글자 또는 조각 리스트 / 돌려주는 것: 생각 태그를 지운 깔끔한 글자
-# 왜 필요한가: Gemini의 리스트 응답과 생각 태그를 한 가지 글자 형태로 통일하기 위해
+# 받는 것: LLM이 돌려준 글자 또는 조각 리스트 / 돌려주는 것: 앞뒤 공백을 정리한 글자
+# 왜 필요한가: Gemini가 리스트로 돌려주는 응답을 한 가지 글자 형태로 통일하기 위해
 def clean(text):
     if text is None:                           # 빈 값이 오면
         return ""                              # 빈 글자를 돌려준다
@@ -141,8 +141,6 @@ def clean(text):
             else:                              # 그 외 자료형이면
                 pieces.append(str(part))       # 글자로 바꿔 붙인다
         text = "".join(pieces)                 # 조각을 하나의 글자로 합친다
-    if "</think>" in text:                     # 생각 과정 태그가 들어 있으면
-        text = text.split("</think>")[-1]      # 생각 과정은 버리고 뒤쪽 답만 쓴다
     return text.strip()                        # 앞뒤 공백을 정리해 돌려준다
 
 
