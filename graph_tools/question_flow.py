@@ -149,6 +149,18 @@ def run_one_tool(name, args):
         return {"missing": ["금액과 지역 정보"]}  # LLM이 인자를 잘못 만들었으면 값을 다시 받는 것으로 처리
 
 
+TENANT_WORDS = ["최우선", "소액", "경매", "먼저 받"]  # 최우선변제를 직접 물었는지 볼 때 쓰는 말
+
+
+# 받는 것: 사용자 질문 글 / 돌려주는 것: 최우선변제를 직접 물었으면 True
+# 왜 필요한가: 위험도만 물었는데 LLM이 최우선변제 도구까지 부르면 걸러 내기 위해
+def asked_tenant(question):
+    for word in TENANT_WORDS:                      # 최우선변제 관련 말을 하나씩 확인한다
+        if word in question:                       # 질문에 그 말이 들어 있으면
+            return True                            # 직접 물은 것으로 본다
+    return False                                   # 하나도 없으면 묻지 않은 것으로 본다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 호출한 도구 결과와 단계가 담긴 상태 딕셔너리
 # 왜 필요한가: LLM이 고른 계산·검색 도구를 파이썬 코드로 직접 실행하기 위해
 def run_tools(state):
@@ -160,8 +172,14 @@ def run_tools(state):
     tool_calls = getattr(reply, "tool_calls", None)                                # 응답에서 도구 호출 목록을 꺼낸다
     if tool_calls is None:                                                         # 목록이 없으면
         tool_calls = []                                                            # 빈 리스트로 둔다
+    called = []                                                                    # LLM이 고른 도구 이름 목록
+    for call in tool_calls:
+        called.append(call["name"])
+    skip_tenant = "analyze_risk" in called and not asked_tenant(state["question"])  # 위험도만 물었으면 최우선변제는 건너뛴다
     for call in tool_calls:                                                        # LLM이 "이 도구를 이 값으로 불러줘"라고 요청한 목록
-        if call["name"] in TOOL_BY_NAME:                                           # 등록된 도구 이름이면
+        if call["name"] == "check_small_tenant" and skip_tenant:                   # 묻지 않은 최우선변제 도구면
+            continue                                                               # 실행·로그·단계에 남기지 않고 넘어간다
+        if call["name"] in TOOL_BY_NAME:                                        # 등록된 도구 이름이면
             res = run_one_tool(call["name"], call.get("args"))                     # 실행은 우리 코드가 한다
             results[call["name"]] = res                                            # 결과 저장
             names.append(call["name"])                                             # 호출 기록에 추가한다

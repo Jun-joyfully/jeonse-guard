@@ -192,7 +192,7 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
 # 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
 # 왜 필요한가: 소액임차인 보호 대상인지와 2023-02-21 이전 근저당 여부를 안전하게 확인하기 위해
 def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = None, mortgage_date: Optional[str] = None) -> dict:
-    """소액임차인 최우선변제를 받을 수 있는지 확인한다. "최우선변제 돼?", "경매 나가도 보증금 일부는 먼저 받아?" 같은 질문에 쓴다.
+    """사용자가 최우선변제·소액임차인·경매 배당을 직접 물을 때만 쓴다. 소액임차인 최우선변제를 받을 수 있는지 확인한다. "최우선변제 돼?", "경매 나가도 보증금 일부는 먼저 받아?" 같은 질문에 쓴다.
     금액은 만 원 단위 정수로 넣는다. 사용자가 말하지 않은 값(특히 근저당 설정일)은 지어내지 말고 비워 둔다. 근저당이 없으면 "없음"으로 넣는다.
 
     Args:
