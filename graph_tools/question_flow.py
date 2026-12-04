@@ -102,15 +102,35 @@ def route_kind(state):
     return "rag_answer"              # 나머지는 문서 검색 답변 노드로 이동
 
 
+# 받는 것: 대화 기록 리스트 / 돌려주는 것: 바로 앞 AI 답의 앞부분 500자 (없으면 빈 글자)
+# 왜 필요한가: "내일 계약해" 같은 이어지는 질문에서 앞의 위험 판정을 잊지 않게 하기 위해
+def last_answer(messages):
+    text = ""                                                                                  # 앞 답이 없으면 빈 글자
+    for message in messages:                                                                   # 대화를 처음부터 훑는다
+        if message["role"] == "assistant":                                                     # AI가 한 말이면
+            text = message["content"]                                                          # 가장 마지막 것이 남는다
+    return text[:500]                                                                          # 판정이 적힌 앞부분만 쓴다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 문서 근거 기반 설명이 담긴 완료 상태
-# 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각만으로 쉽게 설명하기 위해
+# 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각과 앞 대화를 근거로 쉽게 설명하기 위해
 def rag_answer(state):
     query = state["question"][:60]                                                             # 로그에 남길 짧은 검색어
     docs = search_docs(state["question"])                                                      # 공식 안내서에서 비슷한 조각 3개를 찾는다
-    prompt = (SYSTEM_PROMPT + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n안내서 조각에 있는 내용만 근거로 답하고, 끝에 출처(문서명·쪽수)를 적어라.")
-    log = format_tool_log("search_docs", {"query": query}, docs)                               # 검색 도구 상세 로그 생성
-    return finish(state, ask_llm(prompt), ["문서 검색: search_docs", "답변 작성"], ["search_docs"], [log])
+    logs = [format_tool_log("search_docs", {"query": query}, docs)]                            # 검색 도구 상세 로그 생성
+    guide = "안내서 조각에 있는 내용만 근거로 짧게 답하고, 끝에 출처(문서명·쪽수)를 적어라."
+    if "특약" in state["question"]:                                                            # 특약을 물으면 보증금 보호 특약도 찾는다
+        more = search_docs(LEVEL_QUERY["위험"])                                                # 근저당 말소·담보권 설정 금지 조각
+        docs = docs + "\n\n" + more
+        logs.append(format_tool_log("search_docs", {"query": LEVEL_QUERY["위험"]}, more))
+        guide = guide + " 특약은 보증금을 지키는 것(선순위 근저당 말소, 담보권 설정 금지)을 먼저 알려주고, 기간과 조건은 안내서 조각 그대로 써라."
+    before = last_answer(state["messages"])                                                    # 앞에서 한 답
+    history = ""
+    if before != "":                                                                           # 이어지는 질문이면
+        history = "\n\n[앞 대화]\n" + before
+        guide = guide + " 앞 대화의 판정이 '위험'이면 계약 보류를 권장한다고 맨 먼저 다시 말해라."
+    prompt = SYSTEM_PROMPT + history + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] + "\n\n" + guide
+    return finish(state, ask_llm(prompt), ["문서 검색: search_docs", "답변 작성"], ["search_docs"], logs)
 
 
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 거절 안내와 대안이 담긴 완료 상태
@@ -284,7 +304,9 @@ def answer_by_level(state):
     if summary != "":                                                                 # 계산 결과가 있을 때만
         calc_block = "\n\n[도구 계산 결과]\n" + summary                               # 계산 결과 블록을 만든다
     prompt = (SYSTEM_PROMPT + calc_block + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. 끝에 출처(문서명·쪽수)를 적어라.")
+              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. "
+              "계산 결과는 화면 위에 이미 보여 주니 다시 나열하지 말고 짧게 답해라. 특약의 기간과 조건은 안내서 조각 그대로 써라"
+              "(담보권 설정 금지는 전입신고·확정일자 다음날까지). 끝에 출처(문서명·쪽수)를 적어라.")
     explanation = ask_llm(prompt)                                                     # 안내서 근거로 설명문을 만든다
     body = explanation                                                                # 계산 요약이 없으면 설명만 쓴다
     if summary != "":                                                                 # 계산 요약이 있으면
