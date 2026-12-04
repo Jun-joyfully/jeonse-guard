@@ -6,12 +6,12 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
-from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number
+from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
 from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, clean, risk_text, tenant_text, build_side_guide
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
-last_run = {"steps": [], "tools": [], "tool_logs": [], "model": "", "level": "없음",
+last_run = {"steps": [], "tools": [], "tool_logs": [], "model": "",
             "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": ""}                                     # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
 
 
@@ -32,7 +32,7 @@ class State(TypedDict, total=False):  # 상태 딕셔너리에 들어갈 키 이
 # 받는 것: 프롬프트 글자 / 돌려주는 것: 깔끔하게 다듬은 LLM 응답 글자
 # 왜 필요한가: 그래프 노드마다 LLM 호출과 응답 정리를 한 번에 처리하기 위해
 def ask_llm(prompt):
-    return clean(get_llm().invoke(prompt).content)  # 모델을 불러 답을 받고 생각 태그를 지운다
+    return clean(get_llm().invoke(prompt).content)  # 모델을 불러 답을 받고 글자로 다듬는다
 
 
 # 받는 것: 상태 딕셔너리, 답 본문, 추가 단계 리스트, 추가 도구 리스트, 추가 도구 로그 리스트, 판정 단계 / 돌려주는 것: 갱신된 상태 딕셔너리
@@ -48,12 +48,41 @@ def finish(state, body, steps, tools, tool_logs=None, level=None):
             "tool_logs": state.get("tool_logs", []) + tool_logs, "level": level}
 
 
+QUESTION_WORDS = ["?", "알려", "뭐", "어떻게", "왜", "줘"]                                       # 이런 말이 있으면 되묻기 답이 아니라 새 질문이다
+ANSWER_WORDS = ["서울", "아파트", "오피스텔", "빌라", "다세대", "연립", "단독", "다가구", "없"]  # 되묻기 답에 자주 나오는 말 (집 종류·시도·근저당 "없음/없어")
+PLACES = SEOUL_GU + AMBIGUOUS_GU + CROWDED_CITIES + METRO_CITIES                                 # 지역 이름 목록 (risk_calculator.py의 목록을 이어 붙인다)
+
+
+# 받는 것: 사용자 입력 글 / 돌려주는 것: 되묻기에 대한 짧은 답(날짜·금액·집 종류·지역)이면 True
+# 왜 필요한가: 되묻기에 대한 답("2024-01-01", "빌라야", "서울 중구")과 새 질문("특약 문구 알려줘")을 구별하기 위해
+def is_short_answer(question):
+    text = question.strip()                                                                  # 앞뒤 공백을 없앤다
+    if len(text) > 25:                                                                       # 길면 새 질문으로 본다
+        return False
+    for word in QUESTION_WORDS:                                                              # 질문하는 말이 있으면
+        if word in text:
+            return False                                                                     # 새 질문으로 본다
+    for word in ANSWER_WORDS:                                                                # 집 종류·시도·"없음"이 들어 있으면
+        if word in text:
+            return True
+    for place in PLACES:                                                                     # 지역 이름이 들어 있으면
+        if place in text:
+            return True
+    if text.endswith("구"):                                                                  # "영통구"처럼 구 이름만 답한 경우
+        return True
+    for char in text:                                                                        # 글자를 하나씩 확인한다
+        if char.isdigit():                                                                   # 숫자(날짜·금액)가 들어 있으면
+            return True
+    return False                                                                             # 어디에도 해당하지 않으면 새 질문으로 본다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 질문 종류(용어·위험도·조회불가)가 담긴 상태 딕셔너리
-# 왜 필요한가: 질문 성격에 따라 문서 검색·도구 계산·거절 안내로 흐름을 나누기 위해
+# 왜 필요한가: 질문 성격에 따라 문서 검색·도구 계산·거절 안내로 흐름을 나누고, 되묻는 중에도 다른 질문으로 빠져나올 수 있게 하기 위해
 def classify(state):
     messages = state.get("messages", []) + [{"role": "user", "content": state["question"]}]  # 이번 질문을 대화 기록에 추가
     kind = state.get("kind", "")                                                             # 직전 대화의 질문 종류를 꺼낸다
-    if not state.get("waiting"):                                                             # 되묻기 직후의 답이면 종류를 다시 정하지 않고 그대로 둔다
+    keep_kind = state.get("waiting") and is_short_answer(state["question"])                  # 되묻기에 대한 짧은 답이면 종류를 그대로 둔다 (LLM 호출도 아낀다)
+    if not keep_kind:                                                                        # 새 질문이면 되묻는 중이어도 매번 새로 분류한다
         answer = ask_llm(CLASSIFY_PROMPT + state["question"])                                # LLM에게 질문 종류를 물어본다
         kind = "용어"                                                                        # 애매하면 문서 답변으로 정한다
         if "조회불가" in answer:                                                             # 개인 정보 조회 요구면
@@ -310,7 +339,6 @@ def chat(message, history):
     last_run["steps"] = state["steps"]                      # 화면에 보여 줄 정보를 남겨 둔다
     last_run["tools"] = state["tools"]
     last_run["tool_logs"] = state.get("tool_logs", [])      # 어떤 도구를 어떻게 썼는지 상세 로그 저장
-    last_run["level"] = state.get("level", "없음")          # 판정 단계 저장
     header, checklist, clauses = build_side_guide(state.get("kind", "용어"), state.get("results", {}), message, state.get("waiting", False))
     last_run["side_header"] = header                        # 오른쪽 패널 제목 저장
     last_run["checklist"] = checklist                       # 오른쪽 패널 체크박스 항목 저장
