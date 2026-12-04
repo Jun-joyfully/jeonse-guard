@@ -5,14 +5,14 @@
 
 > 변호사 자문이 아닌 공식 자료 기반 정보 안내입니다. 개인정보(이름·주민번호·상세 주소)는 입력받지 않고, 대화는 파일에 저장하지 않습니다.
 
-현재 상태: B 담당 코드와 `llm.py` 초안이 있습니다. `rag.py`는 임시 답만 돌려주고, `ingest.py`는 **작성 예정**입니다.
+현재 상태: 문서 저장·검색, 계산 도구, LangGraph 흐름, 화면이 동작합니다. 필수 테스트 4종의 실행 결과는 [records/test_results.md](records/test_results.md)에 있습니다.
 
 ## 사용 기술
 
-- RAG: bge-m3 + Chroma로 공식 안내서 검색
+- RAG: Gemini 임베딩(`gemini-embedding-001`) + Chroma로 공식 안내서 검색
 - 도구 호출: 위험도 계산, 최우선변제 확인, 문서 검색
 - (가점) LangGraph: 질문 분류, 되묻기, 판정별 답변 분기
-- LLM: GPU 서버의 Ollama `qwen3.5:9b` (기본), Gemini (선택)
+- LLM: Gemini API (`gemini-3-flash-preview`). 질문과 문서 조각이 구글 서버로 전송됩니다.
 
 ## 처음 한 번 준비하기
 
@@ -27,39 +27,58 @@ Windows PowerShell과 Python 3.14에서 확인했습니다.
 
 Gemini 키는 `.env`에만 적습니다. **`.env`는 절대 커밋하지 않습니다.**
 
-## GPU 서버 준비
+## Gemini API 키 준비
 
-서버 접속 방식은 아직 정해지지 않았습니다. 접속한 뒤 서버 터미널에서 실행합니다.
+1. [Google AI Studio](https://aistudio.google.com)에서 API 키를 발급합니다.
+2. `.env`의 `GEMINI_API_KEY=` 뒤에 붙여 넣습니다. 채팅이나 커밋에는 절대 넣지 않습니다.
+3. AI Studio의 Rate limit 화면에서 쓰는 모델의 무료 하루 요청 수를 확인합니다.
 
-```bash
-ollama pull qwen3.5:9b
-ollama pull bge-m3
-```
+무료 등급은 하루 요청 수에 한도가 있고, 한국 시각 오후 5시(태평양 시간 자정)에 초기화됩니다. 같은 질문을 반복하는 테스트는 줄여 주세요.
 
-## 실행 방법 (작성 예정)
+## 실행 방법
 
-1. `data/`에 아래 PDF를 넣고 `python ingest.py`
+항상 `jeonse-guard` 폴더에서 실행합니다.
+
+1. `python -m rag_llm.save_documents` (처음 한 번, 약 7~9분. 무료 한도 때문에 나눠서 보냅니다)
 2. `python app.py` 실행 후 브라우저에서 `http://localhost:7860`
+
+`pdf_files/`에 들어 있는 공식 문서입니다. 체크리스트는 종합안내서 부록과 내용이 같아 저장할 때 뺍니다.
 
 - 국토부 전세사기 피해예방 종합안내서 + 안심 전세계약 체크리스트
 - 서울시 「전세사기 예방 A to Z」
 - 주택임대차 표준계약서
 - 주택임대차보호법 + 시행령
 
-## 파일과 담당
+## 알려진 한계
 
-| 파일 | 담당 | 역할 |
-|---|---|---|
-| `ingest.py` | A | PDF → 조각 → 임베딩 → 저장 |
-| `rag.py` | A | 가장 비슷한 조각 3개와 출처 찾기 |
-| `llm.py` | A | Qwen3.5 또는 Gemini 고르기 |
-| `tools.py` | B | 계산 도구 2개와 위험 판정 규칙 |
-| `graph.py` | B | LangGraph 흐름 |
-| `texts.py` | B | 프롬프트·면책 문구·결과 문장 (`graph.py`가 사용) |
-| `app.py` | B (변경될 수 있음) | Gradio 채팅 화면 |
-| `tests.md`, `ai_log.md` | 공동 | 실제 테스트 결과, AI 활용 장면 |
+- Gemini 무료 등급 답변 모델은 하루 20번이라, 하루에 질문 5~6개 정도만 할 수 있습니다.
+- 위험도와 최우선변제를 함께 물었는데 근저당 설정일이 없으면, 위험도만 답하고 설정일을 되묻지 않습니다.
+- 수도권 과밀억제권역은 시·군·구 이름으로만 구분합니다. 동에 따라 달라지는 인천(송도 등)·남양주·시흥은 법령과 다를 수 있어 '확인 필요' 안내를 붙입니다.
+- 부채비율 80%·70%는 흔히 쓰는 경고 기준이며, HUG의 부채비율 계산법과 같지 않습니다.
 
-`chroma_db/`는 `ingest.py`가 만들며 GitHub에 올리지 않습니다.
+## 폴더와 파일
+
+```
+jeonse-guard/
+├── app.py                      # [B] 웹 화면 실행 (담당 변경될 수 있음)
+│
+├── rag_llm/                    # [A] 문서 검색 + AI 모델
+│   ├── save_documents.py       #     PDF를 조각내어 저장
+│   ├── search_documents.py     #     비슷한 문서 조각 찾기 (출처·쪽수 포함)
+│   └── select_model.py         #     Gemini 모델 만들기
+│
+├── graph_tools/                # [B] LangGraph 흐름 + 계산 도구
+│   ├── question_flow.py        #     질문 분류, 되묻기, 답변 순서
+│   ├── risk_calculator.py      #     전세 위험도·최우선변제 계산
+│   └── prompt_texts.py         #     AI 지시문과 안내 문구
+│
+├── pdf_files/                  # [A] 공식 안내서 PDF
+└── records/                    # [공동] 기록
+    ├── scenario.md             #     시나리오와 테스트 기대값
+    └── test_results.md         #     실제 테스트 결과
+```
+
+`chroma_db/`는 `save_documents.py`가 만들며 GitHub에 올리지 않습니다.
 
 ## 파일 사이 약속
 
@@ -67,8 +86,8 @@ ollama pull bge-m3
 
 | 만드는 사람 | 함수 | 쓰는 곳 |
 |---|---|---|
-| A | `get_llm()` → 모델 | `graph.py` |
-| A | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `tools.py`, `graph.py` |
+| A | `get_llm()` → 모델 | `question_flow.py` |
+| A | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `risk_calculator.py`, `question_flow.py` |
 | B | `chat(message, history) -> (답변, 호출한_도구_목록)` | `app.py` |
 
 금액은 모두 **만 원 단위 정수**입니다 (1억 5천 = 15000).
