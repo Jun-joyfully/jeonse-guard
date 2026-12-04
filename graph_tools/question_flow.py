@@ -7,7 +7,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
 from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
-from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, clean, risk_text, tenant_text, build_side_guide, safe_clauses
+from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, CHECK_QUERY, clean, risk_text, tenant_text, build_side_guide, safe_clauses
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
@@ -133,9 +133,11 @@ def last_answer(messages):
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 문서 근거 기반 설명이 담긴 완료 상태
 # 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각과 앞 대화를 근거로 쉽게 설명하기 위해
 def rag_answer(state):
-    query = state["question"][:60]                                                             # 로그에 남길 짧은 검색어
-    docs = search_docs(state["question"])                                                      # 공식 안내서에서 비슷한 조각 3개를 찾는다
-    logs = [format_tool_log("search_docs", {"query": query}, docs)]                            # 검색 도구 상세 로그 생성
+    query = state["question"]                                                                  # 보통은 질문 그대로 검색한다
+    if "체크리스트" in query or "특약 문구" in query:                                          # 계약 전 점검 질문이면
+        query = CHECK_QUERY                                                                    # 생활 특약이 안 걸리는 검색어로 바꾼다
+    docs = search_docs(query)                                                                  # 공식 안내서에서 비슷한 조각 3개를 찾는다
+    logs = [format_tool_log("search_docs", {"query": query[:60]}, docs)]                       # 검색 도구 상세 로그 생성
     guide = "안내서 조각에 있는 내용만 근거로 짧게 답하고, 끝에 출처(문서명·쪽수)를 적어라."
     if "특약" in state["question"]:                                                            # 특약을 물으면 보증금 보호 특약도 찾는다
         more = search_docs(LEVEL_QUERY["위험"])                                                # 근저당 말소·담보권 설정 금지 조각
