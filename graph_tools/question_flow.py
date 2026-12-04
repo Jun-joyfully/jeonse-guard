@@ -6,7 +6,7 @@ from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
-from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME
+from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number
 from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, clean, risk_text, tenant_text, build_side_guide
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
@@ -90,9 +90,18 @@ def refuse(state):
     query = "집주인 세금 체납 확인 방법 납세증명서 안심전세앱"                                 # 대안 안내 검색어
     docs = search_docs(query)                                                                  # 대안 안내용 문서를 찾는다
     prompt = (SYSTEM_PROMPT + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n개인 세무 정보는 조회할 수 없다고 먼저 말하고, 안내서 조각에서 대신 할 수 있는 방법만 안내해라.")
+              "\n\n개인 세무 정보는 조회할 수 없다고 먼저 말하고, 안내서 조각에서 대신 할 수 있는 방법만 안내해라. 끝에 출처(문서명·쪽수)를 적어라.")
     log = format_tool_log("search_docs", {"query": query}, docs)                               # 검색 도구 상세 로그 생성
     return finish(state, ask_llm(prompt), ["조회 불가 안내", "문서 검색: search_docs"], ["search_docs"], [log])
+
+
+# 받는 것: LLM이 넘긴 금액 값 / 돌려주는 것: "15000만 원" 같은 글자 (값이 없으면 "없음")
+# 왜 필요한가: 계산에 실제로 쓴 만 원 단위 값(to_number 결과)을 로그에 보여 주고, 빈 값 뒤에 "만 원"이 붙지 않게 하기 위해
+def money_text(value):
+    number = to_number(value)             # 원 단위로 들어온 값도 만 원 단위로 맞춘다
+    if number is None:                    # 값이 없으면
+        return "없음"                     # "없음"만 보여 준다
+    return str(number) + "만 원"          # 숫자 뒤에 단위를 붙인다
 
 
 # 받는 것: 도구 이름, 인자 딕셔너리, 실행 결과 / 돌려주는 것: 읽는 사람이 바로 이해할 수 있는 한국어 설명 로그
@@ -109,13 +118,13 @@ def format_tool_log(name, args, result):
         return name + ": " + missing_text + " 값이 부족해 사용자에게 다시 물어봤습니다."
     if name == "analyze_risk":                                                    # 위험도 계산 도구 로그
         return ("위험도 계산 도구(analyze_risk): 집 종류(" + result.get("house_type", str(args.get("house_type", "?"))) +
-                "), 보증금 " + str(args.get("deposit", "?")) + "만 원, 시세 " +
-                str(args.get("market_price", "?")) + "만 원, 공시가 " + str(args.get("official_price", "없음")) +
-                "만 원, 선순위 " + str(args.get("senior_debt", "?")) + "만 원으로 계산해 '" + result["level"] +
+"), 보증금 " + money_text(args.get("deposit")) + ", 시세 " +
+                money_text(args.get("market_price")) + ", 공시가 " + money_text(args.get("official_price")) +
+                ", 선순위 " + money_text(args.get("senior_debt")) + "으로 계산해 '" + result["level"] +
                 "'(전세가율 " + str(result["jeonse_ratio"]) + "%, 부채비율 " + str(result["debt_ratio"]) + "%)으로 판정했습니다.")
     if name == "check_small_tenant":                                              # 최우선변제 도구 로그
         base = ("최우선변제 확인 도구(check_small_tenant): 지역(" + str(args.get("region", "?")) + "), 보증금 " +
-                str(args.get("deposit", "?")) + "만 원, 근저당일(" + str(args.get("mortgage_date", "?")) + ") 기준으로 ")
+                money_text(args.get("deposit")) + ", 근저당일(" + str(args.get("mortgage_date", "?")) + ") 기준으로 ")
         if result.get("old_standard"):                                            # 옛 기준 근저당이면
             return base + "2023-02-21 이전 기준이라 직접 확인이 필요하다고 안내했습니다."
         if result["applies"]:                                                     # 소액임차인 기준 이내면
@@ -174,9 +183,12 @@ def collect_missing(results):
 
 
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 다음 노드 이름("ask" 또는 "answer_by_level")
-# 왜 필요한가: 빠진 값이 있을 때는 계산·답변으로 가지 않고 되묻기로 보내기 위해
+# 왜 필요한가: 빠진 값이 있을 때는 되묻기로 보내되, 위험도 판정이 이미 끝났으면 묻지 않은 다른 도구의 빠진 값 때문에 막히지 않게 하기 위해
 def route_info(state):
     results = state["results"]                                                    # 실행된 도구 결과 딕셔너리
+    risk = results.get("analyze_risk")                                            # 위험도 계산 결과 (없으면 None)
+    if isinstance(risk, dict) and "level" in risk:                                # 위험도 판정이 이미 나왔으면
+        return "answer_by_level"                                                  # 다른 도구에 빠진 값이 있어도 판정을 먼저 보여 준다
     has_calc = "analyze_risk" in results or "check_small_tenant" in results       # 계산 도구가 실제로 불렸는지 확인 (#10)
     if not has_calc or len(collect_missing(results)) > 0:                         # 계산 도구가 안 불렸거나 값이 빠졌으면
         return "ask"                                                              # 되묻기 노드로 이동
@@ -198,18 +210,26 @@ def ask(state):
     return result
 
 
+# 받는 것: 도구 실행 결과 딕셔너리 / 돌려주는 것: (판정 단계 글자, 계산 요약 글자)
+# 왜 필요한가: 값이 빠진 도구 결과는 빼고, 끝까지 계산된 결과만 화면용 요약으로 만들기 위해
+def make_summary(results):
+    parts = []                                                                        # 계산 요약 블록을 담을 리스트
+    level = "없음"                                                                    # 기본 판정은 없음
+    risk = results.get("analyze_risk")                                                # 위험도 계산 결과
+    if isinstance(risk, dict) and "level" in risk:                                    # 끝까지 계산됐으면 (빠진 값이 있으면 건너뜀)
+        level = risk["level"]                                                         # 판정은 파이썬 if문 결과를 그대로 쓴다
+        parts.append(risk_text(risk))                                                 # 위험도 계산 결과 글 추가
+    tenant = results.get("check_small_tenant")                                        # 최우선변제 확인 결과
+    if isinstance(tenant, dict) and "tier" in tenant:                                 # 끝까지 확인됐으면 (빠진 값이 있으면 건너뜀)
+        parts.append(tenant_text(tenant))                                             # 최우선변제 결과 글 추가
+    return level, "\n\n".join(parts)                                                  # 판정과 요약을 돌려준다
+
+
 # 받는 것: 상태 딕셔너리 / 돌려주는 것: 계산 요약과 판정별 안내가 합쳐진 완료 상태
 # 왜 필요한가: 위험·주의·안전 판정에 맞는 체크리스트와 특약을 공식 안내서 근거로 붙여 주기 위해
 def answer_by_level(state):
     results = state["results"]                                                        # 도구 실행 결과 딕셔너리
-    parts = []                                                                        # 계산 요약 블록을 담을 리스트
-    level = "없음"                                                                    # 기본 판정은 없음
-    if "analyze_risk" in results:                                                     # 위험도 계산 도구를 썼으면
-        level = results["analyze_risk"]["level"]                                      # 판정은 파이썬 if문 결과를 그대로 쓴다
-        parts.append(risk_text(results["analyze_risk"]))                              # 위험도 계산 결과 글 추가
-    if "check_small_tenant" in results:                                               # 최우선변제 도구를 썼으면
-        parts.append(tenant_text(results["check_small_tenant"]))                      # 최우선변제 결과 글 추가
-    summary = "\n\n".join(parts)                                                      # 계산 결과 요약을 합친다
+    level, summary = make_summary(results)                                            # 판정과 계산 요약을 만든다
     docs = results.get("search_docs", "")                                             # LLM이 문서 검색 도구도 골랐다면 그 결과를 쓴다
     if docs == "":                                                                    # 문서 검색을 아직 안 했으면
         docs = search_docs(LEVEL_QUERY[level])                                        # 판정에 맞는 내용을 우리가 찾는다
@@ -217,7 +237,7 @@ def answer_by_level(state):
     if summary != "":                                                                 # 계산 결과가 있을 때만
         calc_block = "\n\n[도구 계산 결과]\n" + summary                               # 계산 결과 블록을 만든다
     prompt = (SYSTEM_PROMPT + calc_block + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. 끝에 출처를 적어라.")
+              "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. 끝에 출처(문서명·쪽수)를 적어라.")
     explanation = ask_llm(prompt)                                                     # 안내서 근거로 설명문을 만든다
     body = explanation                                                                # 계산 요약이 없으면 설명만 쓴다
     if summary != "":                                                                 # 계산 요약이 있으면

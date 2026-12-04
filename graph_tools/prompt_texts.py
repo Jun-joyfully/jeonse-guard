@@ -18,76 +18,107 @@ LEVEL_GUIDE = {  # 판정별로 답변에 꼭 넣을 내용
 LEVEL_QUERY = {  # 판정별로 안내서에서 찾을 내용 (search_docs에 넣는 검색어)
     "안전": "전세계약 체크리스트 잔금일 등기부 재확인",
     "주의": "전세계약 체크리스트 추가 확인 서류",
-    "위험": "전세사기 예방 특약 문구 계약 당일 행동",
+    "위험": "선순위 근저당 말소 특약 잔금 등기부 재확인",
     "없음": "소액임차인 최우선변제 대항력 확정일자",
 }
 
-EMPTY_SIDE_GUIDE = "집 조건(보증금·시세·공시가·근저당)이나 전세계약서 PDF를 입력하면, 상황에 맞는 **체크리스트**와 **특약 문구**가 여기에 생성됩니다."
+EMPTY_SIDE_GUIDE = "집 조건(보증금·시세·공시가·근저당)을 입력하면, 상황에 맞는 **체크리스트**와 **특약 문구**가 여기에 생성됩니다."
+
+# 특약 문구 모음. 말소·권리변동 금지 특약은 안내서에 근거가 있고, 보증보험·세금 특약은 근거가 없어 '참고용 예시'로 안내한다.
+CLAUSE_REMOVE = "**선순위 말소 특약**: \"임대인은 잔금 지급과 동시에 기존 근저당권을 전액 상환·말소하기로 하며, 미이행 시 계약을 해제하고 계약금을 반환한다.\""
+CLAUSE_NO_CHANGE = "**권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제하고 계약금을 배액 배상한다.\""
+CLAUSE_HUG = "**전세보증보험 특약(참고용)**: \"임차인의 전세보증금반환보증 가입이 임대인 또는 목적물의 하자로 거절될 경우, 임차인은 본 계약을 해제할 수 있고 임대인은 계약금을 즉시 반환한다.\""
+CLAUSE_TAX = "**세금 체납 해제 특약(참고용)**: \"임대인의 국세·지방세 체납 사실이 확인될 경우 임차인은 본 계약을 해제할 수 있고 임대인은 계약금을 즉시 반환한다.\""
+CLAUSE_NOTE = "\n\n> 위 문구는 참고용 예시입니다. 실제 계약서에 넣기 전에 공인중개사·대한법률구조공단(132)에 확인하세요."
+
+
+# 받는 것: 특약 문구 리스트 / 돌려주는 것: 번호를 붙이고 참고용 안내를 단 특약 글자
+# 왜 필요한가: 모든 상황에서 특약 번호와 '참고용' 안내가 똑같이 붙게 하기 위해
+def clause_text(clauses):
+    lines = []                                         # 번호를 붙인 특약 줄을 담을 리스트
+    number = 1                                         # 특약 번호는 1부터 시작한다
+    for clause in clauses:                             # 특약을 하나씩 꺼낸다
+        lines.append(str(number) + ". " + clause)      # "1. 특약 문구" 모양으로 붙인다
+        number = number + 1                            # 다음 번호로 넘어간다
+    return "### 추천 특약 문구\n" + "\n".join(lines) + CLAUSE_NOTE
+
+
+# 받는 것: analyze_risk 결과 딕셔너리 / 돌려주는 것: (안내 제목, 체크리스트 항목 리스트, 특약 문구 글자)
+# 왜 필요한가: 위험도 판정 결과에 맞는 체크리스트와 특약을 만들기 위해
+def risk_guide(risk):
+    level = risk["level"]                                                        # 위험 / 주의 / 안전 판정
+    header = "### [" + level + " 판정] 조건 맞춤 체크리스트 · 특약"             # 상단 제목
+    checklist = []                                                               # 네모박스 체크리스트 항목을 모을 리스트
+    clauses = []                                                                 # 상황별 추천 특약 문구를 모을 리스트
+    if not risk["hug_ok"]:                                                       # HUG 126% 한도를 넘었으면
+        checklist.append("HUG 전세보증금반환보증 가입 거절 사유(126% 초과) 확인 및 계약 보류 검토")
+        checklist.append("임대인에게 보증금 감액 또는 선순위 근저당 말소 가능 여부 확인")
+        clauses.append(CLAUSE_HUG)
+    if risk["debt_ratio"] > 80:                                                  # 부채비율 80% 초과면
+        checklist.append("부채비율 80% 초과(깡통전세 위험) — 주변 실제 매매가·경매 낙찰가 추가 확인")
+    if risk["jeonse_ratio"] > 70:                                                # 전세가율 70% 초과면
+        checklist.append("전세가율 70% 초과 — 국토부 실거래가 공개시스템으로 최근 시세 재확인")
+    if level != "안전":                                                          # 위험 또는 주의이면
+        clauses.append(CLAUSE_REMOVE)
+    checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
+    checklist.append("잔금 당일 등기부등본 재발급 후 새로운 근저당·가압류 여부 확인")
+    checklist.append("잔금일 당일 전입신고 및 확정일자 즉시 신청")
+    clauses.append(CLAUSE_NO_CHANGE)
+    return header, checklist, clause_text(clauses)
+
+
+# 받는 것: check_small_tenant 결과 딕셔너리 / 돌려주는 것: (안내 제목, 체크리스트 항목 리스트, 특약 문구 글자)
+# 왜 필요한가: 최우선변제 확인 결과에 맞는 체크리스트와 특약을 만들기 위해
+def tenant_guide(tenant):
+    header = "### [최우선변제 확인] 조건 맞춤 체크리스트 · 특약"
+    checklist = []                                                               # 체크리스트 항목을 모을 리스트
+    if tenant.get("old_standard"):                                               # 2023-02-21 이전 근저당이면
+        checklist.append("2023-02-21 이전 근저당 설정일 기준 옛 소액임차인 기준표 직접 확인")
+    elif not tenant["applies"]:                                                  # 소액임차인 상한 초과이면
+        checklist.append("소액임차인 보증금 상한 초과 — 최우선변제 보호가 어려우므로 전세보증보험 가입 가능 여부 확인")
+    else:                                                                        # 소액임차인 해당이면
+        checklist.append("경매 시 선순위 근저당과 배당 순위 확인 (보호금액 한도 내 배당 여부 점검)")
+    checklist.append("등기부등본 을구에서 최초 근저당 설정일 정확히 재확인")
+    checklist.append("잔금일 당일 전입신고 및 확정일자 완료 (대항력·우선변제권 확보)")
+    return header, checklist, clause_text([CLAUSE_NO_CHANGE, CLAUSE_HUG])
+
+
+# 받는 것: 없음 / 돌려주는 것: (안내 제목, 체크리스트 항목 리스트, 특약 문구 글자)
+# 왜 필요한가: 집주인 세금 체납 확인 요청에 대해 직접 조회 대신 할 수 있는 확인 항목과 특약을 보여 주기 위해
+def tax_guide():
+    header = "### [세금·신용 확인] 맞춤 체크리스트 · 특약"
+    checklist = ["안심전세앱에서 임대인 관련 정보 및 주변 시세 확인",
+                 "임대인에게 국세·지방세 납세증명서(완납증명서) 제시 요청",
+                 "계약 전 미납국세 열람 신청 동의 여부 확인"]
+    return header, checklist, clause_text([CLAUSE_TAX])
+
+
+# 받는 것: 없음 / 돌려주는 것: (안내 제목, 체크리스트 항목 리스트, 특약 문구 글자)
+# 왜 필요한가: 계약 직전 점검 질문에 기본 체크리스트와 특약 3개를 보여 주기 위해
+def contract_guide():
+    header = "### [계약 전 점검] 맞춤 체크리스트 · 특약"
+    checklist = ["등기부등본 갑구(실소유자 일치 여부) 및 을구(근저당·신탁 여부) 확인",
+                 "건축물대장 열람으로 위반건축물·근린생활시설 여부 확인",
+                 "임대인 신분증·국세 및 지방세 완납증명서 확인",
+                 "잔금 당일 등기부 재확인 후 전입신고·확정일자·전세보증보험 신청"]
+    return header, checklist, clause_text([CLAUSE_HUG, CLAUSE_NO_CHANGE, CLAUSE_REMOVE])
 
 
 # 받는 것: 질문 종류, 도구 실행 결과 딕셔너리, 사용자 질문 글, 되묻기 대기 여부 / 돌려주는 것: (안내 제목 글자, 체크리스트 항목 리스트, 특약 문구 글자)
-# 왜 필요한가: 시작할 때는 비워 두고, 사용자가 입력한 조건에 맞춰 체크박스로 체크할 항목과 특약을 만들어 보여 주기 위해
+# 왜 필요한가: 시작할 때는 비워 두고, 사용자가 입력한 조건에 맞춰 상황별 함수를 골라 체크리스트와 특약을 만들어 보여 주기 위해
 def build_side_guide(kind, results, message, waiting):
     if waiting:                                                                  # 아직 빠진 값을 되묻는 중이면
         return ("입력하신 조건을 확인 중입니다. 빠진 값을 알려주시면 맞춤 체크리스트와 특약을 생성합니다.", [], "")
-    checklist = []                                                               # 네모박스 체크리스트 항목을 모을 리스트
-    clauses = []                                                                 # 상황별 추천 특약 문구를 모을 리스트
     risk = results.get("analyze_risk")                                           # 위험도 계산 결과 꺼내기
     tenant = results.get("check_small_tenant")                                   # 최우선변제 확인 결과 꺼내기
-
     if isinstance(risk, dict) and "level" in risk:                               # 위험도 계산이 완료된 경우
-        level = risk["level"]                                                    # 위험 / 주의 / 안전 판정
-        header = "### [" + level + " 판정] 조건 맞춤 체크리스트 · 특약"         # 상단 제목
-        if not risk["hug_ok"]:                                                   # HUG 126% 한도를 넘었으면
-            checklist.append("HUG 전세보증금반환보증 가입 거절 사유(126% 초과) 확인 및 계약 보류 검토")
-            checklist.append("임대인에게 보증금 감액 또는 선순위 근저당 말소 가능 여부 확인")
-            clauses.append("1. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 임대인 또는 목적물의 하자로 거절될 경우, 본 계약은 무효로 하고 임대인은 계약금을 즉시 반환한다.\"")
-        if risk["debt_ratio"] > 80:                                              # 부채비율 80% 초과면
-            checklist.append("부채비율 80% 초과(깡통전세 위험) — 주변 실제 매매가·경매 낙찰가 추가 확인")
-        if risk["jeonse_ratio"] > 70:                                            # 전세가율 70% 초과면
-            checklist.append("전세가율 70% 초과 — 국토부 실거래가 공개시스템으로 최근 시세 재확인")
-        if level != "안전":                                                      # 위험 또는 주의이면
-            clauses.append("2. **선순위 말소/감액 특약**: \"임대인은 잔금 지급과 동시에 기존 근저당권을 전액 상환·말소하기로 하며, 미이행 시 계약을 해제하고 계약금을 반환한다.\"")
-        checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
-        checklist.append("잔금 당일 등기부등본 재발급 후 새로운 근저당·가압류 여부 확인")
-        checklist.append("잔금일 당일 전입신고 및 확정일자 즉시 신청")
-        clauses.append("**권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제하고 계약금을 배액 배상한다.\"")
-        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
-
+        return risk_guide(risk)
     if isinstance(tenant, dict) and "tier" in tenant:                            # 최우선변제 확인이 완료된 경우
-        header = "### [최우선변제 확인] 조건 맞춤 체크리스트 · 특약"
-        if tenant.get("old_standard"):                                           # 2023-02-21 이전 근저당이면
-            checklist.append("2023-02-21 이전 근저당 설정일 기준 옛 소액임차인 기준표 직접 확인")
-        elif not tenant["applies"]:                                              # 소액임차인 상한 초과이면
-            checklist.append("소액임차인 보증금 상한 초과 — 최우선변제 보호가 어려우므로 전세보증보험 가입 가능 여부 확인")
-        else:                                                                    # 소액임차인 해당이면
-            checklist.append("경매 시 선순위 근저당과 배당 순위 확인 (보호금액 한도 내 배당 여부 점검)")
-        checklist.append("등기부등본 을구에서 최초 근저당 설정일 정확히 재확인")
-        checklist.append("잔금일 당일 전입신고 및 확정일자 완료 (대항력·우선변제권 확보)")
-        clauses.append("1. **권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제한다.\"")
-        clauses.append("2. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 거절될 경우 본 계약은 무효로 하고 계약금을 즉시 반환한다.\"")
-        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
-
+        return tenant_guide(tenant)
     if kind == "조회불가":                                                       # 집주인 세금 체납 등 조회 불가 요청인 경우
-        header = "### [세금·신용 확인] 맞춤 체크리스트 · 특약"
-        checklist.append("안심전세앱에서 임대인 관련 정보 및 주변 시세 확인")
-        checklist.append("임대인에게 국세·지방세 납세증명서(완납증명서) 제시 요청")
-        checklist.append("계약 전 미납국세 열람 신청 동의 여부 확인")
-        clauses.append("1. **세금 체납 해제 특약**: \"임대인의 국세·지방세 체납 사실이 확인될 경우 임차인은 본 계약을 즉시 해제하고 임대인은 계약금을 즉시 반환한다.\"")
-        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
-
-    has_contract_word = ("계약" in message or "체크리스트" in message or "특약" in message or "PDF" in message)
-    if has_contract_word:                                                        # 계약서 PDF 또는 계약 점검 질문인 경우
-        header = "### [계약 전 점검] 맞춤 체크리스트 · 특약"
-        checklist.append("등기부등본 갑구(실소유자 일치 여부) 및 을구(근저당·신탁 여부) 확인")
-        checklist.append("건축물대장 열람으로 위반건축물·근린생활시설 여부 확인")
-        checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
-        checklist.append("잔금 당일 등기부 재확인 후 전입신고·확정일자·전세보증보험 신청")
-        clauses.append("1. **전세보증보험 특약**: \"임차인의 전세보증금반환보증 가입이 임대인 또는 목적물의 하자로 거절될 경우, 본 계약은 무효로 하고 임대인은 계약금을 즉시 반환한다.\"")
-        clauses.append("2. **권리변동 금지 특약**: \"임대인은 잔금 지급일 익일까지 등기부상 새로운 근저당·가압류 등 권리변동을 발생시키지 않으며, 위반 시 계약을 해제하고 계약금을 배액 배상한다.\"")
-        clauses.append("3. **선순위 말소 특약**: \"임대인은 잔금 지급과 동시에 기존 근저당권을 전액 상환·말소하기로 하며, 미이행 시 계약을 해제할 수 있다.\"")
-        return header, checklist, "### 추천 특약 문구\n" + "\n".join(clauses)
-
+        return tax_guide()
+    if "체크리스트" in message or "특약" in message:                            # 계약 점검용 체크리스트·특약을 직접 요청한 경우
+        return contract_guide()
     return EMPTY_SIDE_GUIDE, [], ""                                              # 단순 용어 질문이면 아직 생성하지 않는다
 
 CLASSIFY_PROMPT = """다음 질문의 종류를 한 단어로만 답해라.

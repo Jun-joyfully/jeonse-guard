@@ -136,6 +136,21 @@ def make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_
     return reasons                                                                                                                # 이유 문장 리스트 돌려준다
 
 
+# 받는 것: 지역, 만 원 단위 보증금, 근저당 날짜 숫자, 근저당 없음 여부 / 돌려주는 것: 빠진 항목 이름 리스트
+# 왜 필요한가: 최우선변제 확인에 필요한 값이 빠지면 추정하지 않고 되묻기 위해 (check_small_tenant를 짧게 유지)
+def find_missing_tenant(region, deposit, day, no_mortgage):
+    missing = []                                                          # 빠진 항목을 모을 리스트
+    if not region:                                                        # 지역이 비어 있으면
+        missing.append("지역(시·구)")
+    elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
+        missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
+    if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
+        missing.append("보증금")
+    if day is None and not no_mortgage:                                   # 날짜도 없고 근저당 없음도 아니면 (#3)
+        missing.append("근저당 설정일(없으면 '없음')")
+    return missing                                                        # 빠진 항목 리스트 돌려준다
+
+
 def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None, market_price: Optional[int] = None,
                  official_price: Optional[int] = None, senior_debt: Optional[int] = None) -> dict:
     """전세 보증금의 위험도를 계산해 '안전/주의/위험'으로 판정한다. "이 집 안전해?", "깡통전세 아닐까?", "보증보험 될까?" 같은 질문에 쓴다.
@@ -188,15 +203,7 @@ def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = No
     deposit = to_number(deposit)                                          # 보증금을 만 원 단위 정수로 변환
     no_mortgage = mortgage_date is not None and ("없" in str(mortgage_date) or str(mortgage_date).strip() == "0")  # 근저당 없음 여부 (#3)
     day = to_day(mortgage_date)                                           # 날짜 글자를 숫자로 변환
-    missing = []                                                          # 빠진 항목을 모을 리스트
-    if not region:                                                        # 지역이 비어 있으면
-        missing.append("지역(시·구)")
-    elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
-        missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
-    if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
-        missing.append("보증금")
-    if day is None and not no_mortgage:                                   # 날짜도 없고 근저당 없음도 아니면 (#3)
-        missing.append("근저당 설정일(없으면 '없음')")
+    missing = find_missing_tenant(region, deposit, day, no_mortgage)      # 빠진 항목 이름 리스트
     if len(missing) > 0:                                                  # 하나라도 빠졌으면
         return {"missing": missing}                                       # 계산하지 않고 되묻기로 보낸다
 
