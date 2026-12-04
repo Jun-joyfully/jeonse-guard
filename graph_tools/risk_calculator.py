@@ -15,14 +15,20 @@ SMALL_TENANT_TABLE = {          # 최우선변제 기준표 (시행령 2023.2.21
     TIER_ETC: [7500, 2500],
 }
 
-CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "의왕", "군포", "의정부", "구리", "하남", "고양", "인천", "세종", "용인", "화성", "김포"]  # 지역 글자에 이 이름이 들어 있는지로 찾는다
+CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "의왕", "군포", "시흥", "의정부", "구리", "하남", "고양", "인천", "세종", "용인", "화성", "김포"]  # 지역 글자에 이 이름이 들어 있는지로 찾는다
 
 METRO_CITIES = ["부산", "대구", "대전", "울산", "광주", "안산", "파주", "이천", "평택"]  # (시흥·남양주는 일부만 해당이라 뺌 → Day 1에 확인)
 
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구", "마포구", "양천구", "강서구", "구로구", "금천구", "영등포구", "동작구", "관악구", "서초구", "강남구", "송파구", "강동구"]
 AMBIGUOUS_GU = ["중구", "동구", "서구", "남구", "북구", "강서구"]  # 서울 외 다른 광역시에도 똑같이 있는 구 이름 (#5)
 
-NEW_STANDARD_DAY = 20230221  # 이 날짜 이전에 근저당이 설정됐으면 더 낮은 옛 기준이 적용된다
+DONG_NOTES = {  # 동에 따라 과밀억제권역 여부가 달라지는 지역 → 확인 안내 (수도권정비계획법 시행령 별표 1, 이슈 #4)
+    "인천": "인천은 서구 일부 동·인천경제자유구역(송도 등)·남동국가산업단지가 과밀억제권역에서 제외되므로 동에 따라 다를 수 있어 확인 필요합니다.",
+    "남양주": "남양주시는 호평·평내·금곡·일패·이패·삼패·가운·수석·지금·도농동만 과밀억제권역이므로 동에 따라 다를 수 있어 확인 필요합니다.",
+    "시흥": "시흥시는 반월특수지역이 과밀억제권역에서 제외되므로 동에 따라 다를 수 있어 확인 필요합니다.",
+}
+
+NEW_STANDARD_DAY = 20230221 # 이 날짜 이전에 근저당이 설정됐으면 더 낮은 옛 기준이 적용된다
 WON_THRESHOLD = 1000000      # 100만 이상이면 만 원이 아니라 원 단위로 잘못 들어온 값으로 본다 (#11)
 
 
@@ -65,6 +71,8 @@ def to_day(text):
 def find_tier(region):
     if "서울" in region:         # 서울이 들어가면
         return TIER_SEOUL        # 서울 기준 적용 ("서울 관악구")
+    if "강화" in region or "옹진" in region:  # 인천 강화군·옹진군은 군 지역이라 과밀억제권역에서 제외 (이슈 #4)
+        return TIER_ETC          # 그 밖의 지역 기준 적용
     for city in CROWDED_CITIES:  # 과밀억제권역 도시 목록을 확인한다
         if city in region:
             return TIER_CROWDED  # 예: "수원시 팔달구"
@@ -75,6 +83,18 @@ def find_tier(region):
         if gu in region:
             return TIER_SEOUL    # "관악구"처럼 구 이름만 온 경우
     return TIER_ETC              # 그 외 지역은 기타 기준 적용
+
+
+# 받는 것: 지역 이름 글자 / 돌려주는 것: 지역에 대한 확인 안내 문장 리스트 (없으면 빈 리스트)
+# 왜 필요한가: 동에 따라 과밀억제권역 여부가 달라지는 지역과 강화·옹진을 단정하지 않고 확인 필요를 알리기 위해 (이슈 #4)
+def region_notes(region):
+    notes = []                                                   # 안내 문장을 모을 리스트
+    for name in DONG_NOTES:                                      # 동에 따라 달라지는 지역을 하나씩 확인한다
+        if name in region:                                       # 입력한 지역에 그 이름이 들어 있으면
+            notes.append(DONG_NOTES[name])                       # 확인 필요 안내를 추가한다
+    if "강화" in region or "옹진" in region:                     # 강화군·옹진군이면
+        notes.append("인천 강화군·옹진군은 과밀억제권역에서 제외되어 '그 밖의 지역' 기준으로 계산했습니다.")
+    return notes
 
 
 # 받는 것: 집 종류 글자 / 돌려주는 것: "아파트·오피스텔", "빌라·단독·다가구", 또는 None
@@ -208,8 +228,9 @@ def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = No
         return {"missing": missing}                                       # 계산하지 않고 되묻기로 보낸다
 
     tier = find_tier(str(region))                                         # 지역 구분 찾기
+    area_notes = region_notes(str(region))                                # 동에 따라 다른 지역 확인 안내 (이슈 #4)
     if not no_mortgage and day < NEW_STANDARD_DAY:                        # 2023-02-21 이전 근저당이면 옛 기준이므로 (#12)
-        old_notes = ["근저당 설정일이 2023-02-21 이전이라 옛 시행령 기준이 적용됩니다. 현재 기준보다 보호 금액이 낮을 수 있으므로 직접 확인이 필요합니다."]
+        old_notes = ["근저당 설정일이 2023-02-21 이전이라 옛 시행령 기준이 적용됩니다. 현재 기준보다 보호 금액이 낮을 수 있으므로 직접 확인이 필요합니다."] + area_notes
         return {"tier": tier, "limit": 0, "applies": False, "protected": 0, "old_standard": True, "notes": old_notes}
 
     limit = SMALL_TENANT_TABLE[tier][0]                                   # 소액임차인 보증금 상한
@@ -219,7 +240,7 @@ def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = No
     if applies:                                                           # 기준 이내이면
         protected = min(deposit, money)                                   # 보증금이 더 작으면 보증금까지만
 
-    notes = ["실제 받는 금액은 경매 결과에 따라 달라질 수 있고, 기준표는 시행령 개정으로 바뀔 수 있습니다."]
+    notes = ["실제 받는 금액은 경매 결과에 따라 달라질 수 있고, 기준표는 시행령 개정으로 바뀔 수 있습니다."] + area_notes
     if no_mortgage:                                                       # 근저당이 없는 집이면 (#3)
         notes.append("선순위 근저당이 없다면 경매에서 근저당과 배당 순서를 다툴 일이 없습니다.")
     return {"tier": tier, "limit": limit, "applies": applies, "protected": protected, "old_standard": False, "notes": notes}
