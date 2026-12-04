@@ -50,7 +50,7 @@ def risk_guide(risk):
     header = "### [" + level + " 판정] 조건 맞춤 체크리스트 · 특약"             # 상단 제목
     checklist = []                                                               # 네모박스 체크리스트 항목을 모을 리스트
     clauses = []                                                                 # 상황별 추천 특약 문구를 모을 리스트
-    if not risk["hug_ok"]:                                                       # HUG 126% 한도를 넘었으면
+    if not risk["hug_ok"]:                                                       # HUG 가입 조건 미충족 
         checklist.append("HUG 가입 조건(주택가격 90% 한도 또는 선순위 60%) 미충족 — 계약 보류 검토")
         checklist.append("임대인에게 보증금 감액 또는 선순위 근저당 말소 가능 여부 확인")
         clauses.append(CLAUSE_HUG)
