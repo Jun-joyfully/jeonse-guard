@@ -9,6 +9,7 @@ EXAMPLES = [          # [버튼 이름, 눌렀을 때 보낼 질문]. 기획서�
     ["저녁 · 계약 전 점검", "내일 계약서에 도장 찍어. 마지막으로 점검할 체크리스트랑 넣어야 할 특약 문구, 계약 당일에 다시 확인할 것 알려줘"],
 ]
 EMPTY_INFO = "아직 질문이 없습니다."
+ERROR_INFO = "이번 질문은 오류가 나서 진행 기록이 없습니다."
 HEADER = ("# 전세가드\n첫 전세 계약을 앞둔 사회초년생을 위한 계약 도우미입니다. 금액과 시·구 이름만 입력하세요 (이름·동·호수는 입력하지 마세요).\n\n"
           "> 변호사 자문이 아닌 공식 자료 기반 정보 안내입니다. 대한법률구조공단(132)·HUG 전세피해지원센터에서 확인하세요.")
 
@@ -27,8 +28,6 @@ def info_text():
         lines.append("\n**도구 사용 내역 (상세)**")        # 제목 추가
         for item in logs:                                  # 도구별 설명을 하나씩 꺼낸다
             lines.append("- " + item)                      # 읽는 사람 기준의 한국어 문장으로 출력
-    elif len(run["tools"]) > 0:                            # 상세 설명이 비어 있고 이름만 있으면
-        lines.append("\n**사용한 도구**: " + ", ".join(run["tools"]))
     else:                                                  # 호출한 도구가 전혀 없으면
         lines.append("\n**사용한 도구**: 없음")
     lines.append("\n**사용 모델**: " + run["model"])       # 사용 모델 줄 추가
@@ -39,12 +38,22 @@ def info_text():
 # 왜 필요한가: 사용자가 조건을 입력했을 때만 맞춤 체크리스트(네모박스)와 특약을 오른쪽 패널에 띄우기 위해
 def side_guide_outputs():
     run = question_flow.last_run                                                # 마지막 실행 결과를 꺼낸다
-    header = run.get("side_header", EMPTY_SIDE_GUIDE)                           # 오른쪽 패널 제목
-    checklist = run.get("checklist", [])                                        # 체크박스에 넣을 항목 리스트
-    clauses = run.get("clauses", "")                                            # 추천 특약 문구 글자
+    if not run["side_changed"]:                                                 # 새로 만든 내용이 없으면
+        return gr.update(), gr.update(), gr.update()                            # 화면을 건드리지 않는다 (체크한 표시도 남는다)
+    header = run["side_header"]                                                 # 오른쪽 패널 제목
+    checklist = run["checklist"]                                                # 체크박스에 넣을 항목 리스트
+    clauses = run["clauses"]                                                    # 추천 특약 문구 글자
     box_update = gr.update(choices=checklist, value=[], visible=len(checklist) > 0)  # 항목이 있을 때만 네모박스 체크리스트를 보여 준다
     clause_update = gr.update(value=clauses, visible=clauses != "")             # 특약이 있을 때만 특약 칸을 보여 준다
     return header, box_update, clause_update
+
+
+# 받는 것: 없음 / 돌려주는 것: (대기 문구, 숨긴 빈 체크리스트, 숨긴 빈 특약)
+# 왜 필요한가: 새 대화를 시작하거나 오류가 났을 때 이전 질문의 패널이 남지 않게 하기 위해
+def empty_panel():
+    empty_box = gr.update(choices=[], value=[], visible=False)                 # 체크리스트를 비우고 숨긴다
+    empty_clause = gr.update(value="", visible=False)                          # 특약 칸을 비우고 숨긴다
+    return EMPTY_SIDE_GUIDE, empty_box, empty_clause
 
 
 # 받는 것: 사용자 입력 글, 대화 기록 / 돌려주는 것: (빈 입력칸, 새 대화 기록, 실행 로그, 오른쪽 제목, 체크리스트, 특약)
@@ -52,23 +61,24 @@ def side_guide_outputs():
 def send(message, history):
     clean_msg = message.strip()                                                # 앞뒤 공백을 없앤다
     if clean_msg == "":                                                        # 빈 질문이면
-        header, box_up, clause_up = side_guide_outputs()                       # 현재 오른쪽 패널 상태를 유지한다
-        return "", history, info_text(), header, box_up, clause_up
+        return "", history, gr.update(), gr.update(), gr.update(), gr.update()  # 화면을 그대로 둔다
     try:
         answer, tools = question_flow.chat(clean_msg, history)                 # 에이전트에게 질문한다
+        log = info_text()                                                      # 이번 질문의 진행 기록
+        header, box_up, clause_up = side_guide_outputs()                       # 조건에 맞춰 생성된 체크리스트·특약을 꺼낸다
     except Exception as error:                                                 # API 키·네트워크 등 오류가 나도 화면이 죽지 않게 막는다
         answer = "답변을 만드는 중 오류가 났습니다. `.env`의 `GEMINI_API_KEY`와 네트워크·무료 요청 한도를 확인해 주세요.\n\n" + str(error)
+        log = ERROR_INFO                                                       # 이전 질문의 기록이 이번 것처럼 보이지 않게 한다
+        header, box_up, clause_up = empty_panel()                              # 이전 질문의 패널도 비운다
     history = history + [{"role": "user", "content": clean_msg}, {"role": "assistant", "content": answer}]
-    header, box_up, clause_up = side_guide_outputs()                           # 조건에 맞춰 생성된 체크리스트·특약을 꺼낸다
-    return "", history, info_text(), header, box_up, clause_up                 # 화면과 오른쪽 패널을 모두 갱신한다
+    return "", history, log, header, box_up, clause_up                         # 화면과 오른쪽 패널을 모두 갱신한다
 
 
 # 받는 것: 없음 / 돌려주는 것: (빈 입력칸, 빈 대화 기록, 초기 실행 로그, 대기 문구, 빈 체크리스트, 빈 특약)
 # 왜 필요한가: '새 대화' 버튼을 눌렀을 때 화면·기억·오른쪽 패널을 초기 상태로 비우기 위해
 def reset():
-    empty_box = gr.update(choices=[], value=[], visible=False)                 # 체크리스트를 비우고 숨긴다
-    empty_clause = gr.update(value="", visible=False)                          # 특약 칸을 비우고 숨긴다
-    return "", [], EMPTY_INFO, EMPTY_SIDE_GUIDE, empty_box, empty_clause
+    header, empty_box, empty_clause = empty_panel()
+    return "", [], EMPTY_INFO, header, empty_box, empty_clause
 
 
 with gr.Blocks(title="전세가드") as demo:                                                  # 화면 전체 틀
