@@ -12,7 +12,7 @@ from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEV
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
 last_run = {"steps": [], "tools": [], "tool_logs": [], "model": "",
-            "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": ""}                                     # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
+            "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": "", "side_changed": True}                                     # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
 
 
 class State(TypedDict, total=False):  # 상태 딕셔너리에 들어갈 키 이름 목록 (클래스 모양이지만 키 선언일 뿐)
@@ -311,6 +311,9 @@ def make_summary(results):
     tenant = results.get("check_small_tenant")                                        # 최우선변제 확인 결과
     if isinstance(tenant, dict) and "tier" in tenant:                                 # 끝까지 확인됐으면 (빠진 값이 있으면 건너뜀)
         parts.append(tenant_text(tenant))                                             # 최우선변제 결과 글 추가
+    elif isinstance(tenant, dict) and "missing" in tenant:                            # 함께 물은 최우선변제에 빠진 값이 있으면
+        parts.append("**최우선변제는 아직 확인하지 못했습니다** (빠진 값: " + ", ".join(tenant["missing"]) + ").\n"
+                     "'최우선변제도 확인해줘, 근저당 설정일은 2024-01-01'처럼 다시 말해 주세요.")  # 조용히 빠지지 않게 알린다
     return level, "\n\n".join(parts)                                                  # 판정과 요약을 돌려준다
 
 
@@ -385,8 +388,10 @@ def chat(message, history):
     last_run["tools"] = state["tools"]
     last_run["tool_logs"] = state.get("tool_logs", [])      # 어떤 도구를 어떻게 썼는지 상세 로그 저장
     header, checklist, clauses = build_side_guide(state.get("kind", "용어"), state.get("results", {}), message, state.get("waiting", False))
-    last_run["side_header"] = header                        # 오른쪽 패널 제목 저장
-    last_run["checklist"] = checklist                       # 오른쪽 패널 체크박스 항목 저장
-    last_run["clauses"] = clauses                           # 오른쪽 패널 특약 문구 저장
+    last_run["side_changed"] = len(history) == 0 or header != EMPTY_SIDE_GUIDE  # 새 대화이거나 새로 만든 내용이 있을 때만 패널을 바꾼다
+    if last_run["side_changed"]:                            # 용어 질문처럼 새 내용이 없으면 보던 패널을 그대로 둔다
+        last_run["side_header"] = header                    # 오른쪽 패널 제목 저장
+        last_run["checklist"] = checklist                   # 오른쪽 패널 체크박스 항목 저장
+        last_run["clauses"] = clauses                       # 오른쪽 패널 특약 문구 저장
     last_run["model"] = model_name()
     return state["answer"], state["tools"]
