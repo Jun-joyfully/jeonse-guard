@@ -210,6 +210,8 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
     jeonse_ratio = deposit * 100 / market_price                                    # 전세가율
     level = judge_level(hug_ok, debt_ratio, jeonse_ratio)
     reasons = make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio)
+    if deposit > 50000:                                                            # 보증금 상한은 지역에 따라 달라 계산하지 않고 안내만 한다 (#19)
+        reasons.append("보증금이 5억 원을 넘습니다. HUG 보증보험은 보증금이 수도권 7억 원, 그 외 지역 5억 원 이하여야 하고 이 조건은 계산에 넣지 않았으니 HUG(1566-9009)에 확인하세요.")
     return {"house_type": house_kind, "level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
             "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok, "reasons": reasons}
 
