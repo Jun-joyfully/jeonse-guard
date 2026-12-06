@@ -9,13 +9,14 @@ from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
 from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
 # [A 수정 · 1줄] 12/4 e1a7c01 점검 검색어 고정, '안전' 단정 금지
-from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, CHECK_QUERY, clean, risk_text, tenant_text, build_side_guide, safe_clauses
+from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, CHECK_QUERY, clean, risk_text, tenant_text, build_side_guide, safe_clauses, missing_guide
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
 last_run = {"steps": [], "tools": [], "tool_logs": [], "model": "",
             # [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
-            "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": "", "side_changed": True}                                     # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
+            "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": "", "side_changed": True,
+            "has_calc_panel": False, "has_senior_debt": True}                                                    # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
 
 
 class State(TypedDict, total=False):  # 상태 딕셔너리에 들어갈 키 이름 목록 (클래스 모양이지만 키 선언일 뿐)
@@ -95,6 +96,9 @@ def quick_kind(question):
         return "위험도"
     if not has_number and ("뜻" in question or "특약" in question or "체크리스트" in question):  # 용어·서류 질문
         return "용어"
+    if ("공시가격" in question or "공시가" in question or "시세" in question or "근저당" in question) and "체납" not in question and "세금" not in question:
+        if "어디" in question or "몰라" in question or "모르" in question or "보는" in question or "확인" in question:
+            return "용어"                                                                    # 확인 방법 질문은 조회불가가 아니라 안내 답변으로 (#26)
     return ""                                                                                # 애매하면 LLM에게 맡긴다
 
 
@@ -161,7 +165,10 @@ def rag_answer(state):
     prompt = SYSTEM_PROMPT + history + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] + "\n\n" + guide + NO_CLAUSE_GUIDE
     body = ask_llm(prompt)
     if "특약" in state["question"]:                                                            # 검증한 특약 문구를 붙인다
-        body = body + "\n\n" + safe_clauses()
+        has_debt = last_run.get("has_senior_debt", True)                                       # 앞 대화에서 선순위 0원이었으면 말소 특약 제외 (#20)
+        if len(state["messages"]) <= 1:                                                        # 새 대화면 기본 특약 2개 모두 표시
+            has_debt = True
+        body = body + "\n\n" + safe_clauses(has_debt)
     return finish(state, body, ["문서 검색: search_docs", "답변 작성"], ["search_docs"], logs)
 
 
@@ -300,8 +307,11 @@ def ask(state):
     missing = collect_missing(state["results"])                                     # 빠진 값 목록을 모은다
     text = state["note"]                                                            # 도구가 안 불렸다면 LLM이 한 말을 그대로 쓴다
     if len(missing) > 0:                                                            # 빠진 항목이 있으면
-        text = ask_llm("사용자에게 아래 값을 알려 달라고 쉬운 말로 짧게 물어라. 절대 추정하지 마라. 금액은 '1억5천'처럼 말해도 되고, "
-                       "근저당 설정일은 '2023-05-10'처럼 날짜로 부탁해라.\n필요한 값: " + ", ".join(missing))
+        text = ask_llm("사용자에게 아래 값을 알려 달라고 쉬운 말로 짧게 물어라. 절대 추정하지 마라. "
+                       "모르는 값을 '없음'이라고 적으라고 안내하지 마라. 근저당이 실제로 없는 집일 때만 '근저당 없음'이라고 하라고 안내해라. "
+                       "금액은 '1억5천'처럼 말해도 되고, 근저당 설정일은 '2023-05-10'처럼 날짜로 부탁해라.\n필요한 값: " + ", ".join(missing))
+        if text != "":
+            text = text + missing_guide(missing)                                    # 시세·공시가격·등기부 확인 방법 안내 추가 (#26)
     if text == "":                                                                  # 응답이 비어 있으면
         text = "계산에 필요한 집 정보(보증금, 시세, 공시가격, 근저당 금액)를 알려주세요."  # 기본 안내 질문 사용
     result = finish(state, text, ["정보 확인: 빠진 값 있음 → 되묻기"], [])          # 답변 마무리
@@ -349,7 +359,11 @@ def answer_by_level(state):
         body = summary + "\n\n" + explanation                                         # 요약 아래에 설명을 붙인다
     # [A 수정 · 2줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
     if level == "위험" or level == "주의":                                            # 위험 신호가 있으면 검증한 특약을 붙인다
-        body = body + "\n\n" + safe_clauses()
+        risk = results.get("analyze_risk")
+        has_debt = True
+        if isinstance(risk, dict) and "senior_debt" in risk:                          # 선순위 채권이 0원이면 말소 특약을 뺀다 (#20)
+            has_debt = risk["senior_debt"] > 0
+        body = body + "\n\n" + safe_clauses(has_debt)
     new_steps = ["문서 검색: search_docs", "답변 작성"]                               # 기본 추가 단계
     if level != "없음":                                                               # 위험도 계산을 했을 때만
         new_steps = ["판정: " + level] + new_steps                                    # 판정 단계를 맨 앞에 적는다
@@ -395,17 +409,27 @@ agent = build_graph()
 def chat(message, history):
     if len(history) == 0:                                   # 화면의 대화가 비어 있으면 새 대화로 보고 번호를 새로 만든다 (= 기억도 새로 시작)
         thread["id"] = str(uuid.uuid4())
+        last_run["has_calc_panel"] = False                  # 새 대화에서는 판정 패널 기록 초기화 (#21)
+        last_run["has_senior_debt"] = True                  # 선순위 여부도 초기화 (#20)
     config = {"configurable": {"thread_id": thread["id"]}}  # 이 번호의 대화 기억을 쓰라고 알려 준다
     state = agent.invoke({"question": message}, config)     # 그래프를 한 번 돌린다
     last_run["steps"] = state["steps"]                      # 화면에 보여 줄 정보를 남겨 둔다
     last_run["tools"] = state["tools"]
     last_run["tool_logs"] = state.get("tool_logs", [])      # 어떤 도구를 어떻게 썼는지 상세 로그 저장
-    header, checklist, clauses = build_side_guide(state.get("kind", "용어"), state.get("results", {}), message, state.get("waiting", False))
+    results = state.get("results", {})
+    risk = results.get("analyze_risk")
+    if isinstance(risk, dict) and "senior_debt" in risk:    # 이번 턴에 위험도 계산이 끝났으면 선순위 0원 여부 기억 (#20)
+        last_run["has_senior_debt"] = risk["senior_debt"] > 0
+    has_new_calc = (isinstance(risk, dict) and "level" in risk) or (isinstance(results.get("check_small_tenant"), dict) and "tier" in results["check_small_tenant"])
+    header, checklist, clauses = build_side_guide(state.get("kind", "용어"), results, message, state.get("waiting", False))
+    keep_existing_calc = last_run.get("has_calc_panel", False) and not has_new_calc  # 낮 판정 패널이 이미 있으면 저녁 질문에서 덮어쓰지 않는다 (#21)
     # [A 수정 · 5줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
-    last_run["side_changed"] = len(history) == 0 or header != EMPTY_SIDE_GUIDE  # 새 대화이거나 새로 만든 내용이 있을 때만 패널을 바꾼다
-    if last_run["side_changed"]:                            # 용어 질문처럼 새 내용이 없으면 보던 패널을 그대로 둔다
+    last_run["side_changed"] = (len(history) == 0 or header != EMPTY_SIDE_GUIDE) and not keep_existing_calc
+    if last_run["side_changed"]:                            # 용어 질문이나 기존 판정 유지 시에는 보던 패널을 그대로 둔다
         last_run["side_header"] = header                    # 오른쪽 패널 제목 저장
         last_run["checklist"] = checklist                   # 오른쪽 패널 체크박스 항목 저장
         last_run["clauses"] = clauses                       # 오른쪽 패널 특약 문구 저장
+        if has_new_calc:                                    # 새 계산 판정 패널이 떴으면 표시 (#21)
+            last_run["has_calc_panel"] = True
     last_run["model"] = model_name()
     return state["answer"], state["tools"]
