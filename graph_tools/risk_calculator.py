@@ -1,4 +1,5 @@
 # risk_calculator.py  [B] 계산 도구 2개(analyze_risk, check_small_tenant)와 위험 판정 규칙. 판정은 LLM이 아니라 파이썬 if문이 한다.
+# [A 수정] 표시가 붙은 곳은 A가 AI(Claude Code) 도움으로 고친 부분입니다. 표시 아래 이어진 줄이 해당하며, 지운 줄은 git show 커밋번호로 봅니다.
 import re                    # 날짜 글자에서 숫자만 뽑을 때 쓴다 (to_day)
 from typing import Optional  # "값이 없을 수도 있다"는 표시. None이면 아직 사용자에게 못 받은 값
 from rag_llm.search_documents import search_docs  # [A] 문서 검색 함수. 세 번째 도구로 같이 내보낸다
@@ -9,6 +10,7 @@ TIER_METRO = "광역시·안산·광주·파주·이천·평택"
 TIER_ETC = "그 밖의 지역"
 
 SMALL_TENANT_TABLE = {          # 최우선변제 기준표 (시행령 2023.2.21. 개정). [보증금 상한, 먼저 받는 금액] 단위: 만 원
+    # [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
     TIER_SEOUL: [16500, 5500],  # 2026-12-01에 law.go.kr 시행령 제10·11조 원문과 대조함
     TIER_CROWDED: [14500, 4800],
     TIER_METRO: [8500, 2800],
@@ -17,6 +19,7 @@ SMALL_TENANT_TABLE = {          # 최우선변제 기준표 (시행령 2023.2.21
 
 CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "의왕", "군포", "시흥", "의정부", "구리", "하남", "고양", "인천", "세종", "용인", "화성", "김포"]  # 지역 글자에 이 이름이 들어 있는지로 찾는다
 
+# [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
 METRO_CITIES = ["부산", "대구", "대전", "울산", "광주", "안산", "파주", "이천", "평택"]  # 남양주는 일부 동만 과밀억제권역이라 목록에 넣지 않고 DONG_NOTES로 안내한다
 
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구", "마포구", "양천구", "강서구", "구로구", "금천구", "영등포구", "동작구", "관악구", "서초구", "강남구", "송파구", "강동구"]
@@ -167,6 +170,7 @@ def find_missing_tenant(region, deposit, day, no_mortgage):
         missing.append("지역(시·구)")
     elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
         missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
+    # [A 수정 · 2줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
     elif str(region).strip().endswith("구") and " " not in str(region).strip() and find_tier(str(region)) == TIER_ETC:  # 어느 시인지 모르는 구 이름만 온 경우
         missing.append("시 이름(예: 수원 " + str(region).strip() + ")")                  # 추정하지 않고 시 이름을 되묻는다
     if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
@@ -210,10 +214,24 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
     jeonse_ratio = deposit * 100 / market_price                                    # 전세가율
     level = judge_level(hug_ok, debt_ratio, jeonse_ratio)
     reasons = make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio)
+    # [A 수정 · 2줄] 12/5 f1a093d HUG 보증금 상한 안내
     if deposit > 50000:                                                            # 보증금 상한은 지역에 따라 달라 계산하지 않고 안내만 한다 (#19)
         reasons.append("보증금이 5억 원을 넘습니다. HUG 보증보험은 보증금이 수도권 7억 원, 그 외 지역 5억 원 이하여야 하고 이 조건은 계산에 넣지 않았으니 HUG(1566-9009)에 확인하세요.")
     return {"house_type": house_kind, "level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
-            "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok, "reasons": reasons}
+            "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok,
+            "senior_debt": senior_debt, "reasons": reasons}
+
+
+# 받는 것: 근저당 설정일 입력값 / 돌려주는 것: 근저당이 실제로 없는 집이면 True
+# 왜 필요한가: "알 수 없음"처럼 '없'이 들어간 모르는 표현을 근저당 없는 집으로 착각하지 않기 위해 (#26)
+def is_no_mortgage(mortgage_date):
+    if mortgage_date is None:                                           # 빈 값이면 없음으로 보지 않는다
+        return False
+    text = str(mortgage_date).strip()                                   # 앞뒤 공백 정리
+    for unknown in ["모르", "모름", "알 수", "확인"]:                   # 모른다는 표현이 들어 있으면
+        if unknown in text:                                             # 빠진 값으로 보아 되묻는다
+            return False
+    return "없" in text or text == "0"                                  # 실제로 근저당이 없다는 답만 True
 
 
 # 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
@@ -228,7 +246,7 @@ def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = No
         mortgage_date: 근저당 설정일 (예: 2023-05-10) 또는 근저당이 없으면 "없음"
     """
     deposit = to_number(deposit)                                          # 보증금을 만 원 단위 정수로 변환
-    no_mortgage = mortgage_date is not None and ("없" in str(mortgage_date) or str(mortgage_date).strip() == "0")  # 근저당 없음 여부 (#3)
+    no_mortgage = is_no_mortgage(mortgage_date)                           # "알 수 없음"은 제외하고 근저당 없음만 인정 (#26)
     day = to_day(mortgage_date)                                           # 날짜 글자를 숫자로 변환
     missing = find_missing_tenant(region, deposit, day, no_mortgage)      # 빠진 항목 이름 리스트
     if len(missing) > 0:                                                  # 하나라도 빠졌으면
