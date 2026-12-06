@@ -65,7 +65,7 @@ def risk_guide(risk):
         checklist.append("부채비율 80% 초과(깡통전세 위험) — 주변 실제 매매가·경매 낙찰가 추가 확인")
     if risk["jeonse_ratio"] > 70:                                                # 전세가율 70% 초과면
         checklist.append("전세가율 70% 초과 — 국토부 실거래가 공개시스템으로 최근 시세 재확인")
-    if level != "안전":                                                          # 위험 또는 주의이면
+    if level != "안전" and risk.get("senior_debt", 1) > 0:                       # 선순위 채권이 있을 때만 말소 특약을 붙인다 (#20)
         clauses.append(CLAUSE_REMOVE)
     checklist.append("임대인 신분증·국세 및 지방세 완납증명서 확인")
     checklist.append("잔금 당일 등기부등본 재발급 후 새로운 근저당·가압류 여부 확인")
@@ -137,16 +137,35 @@ NO_CLAUSE_GUIDE = ("\n\n[마지막 규칙: 꼭 지켜라] 계약서에 넣을 �
                    "담보권 설정 금지 기간은 '전입신고·확정일자 다음날까지'이고, '일주일 뒤'는 등기부를 다시 확인하는 시점이다.")
 
 
-# 받는 것: 없음 / 돌려주는 것: 보증금을 지키는 특약 2개와 근거 쪽수 글자
-# 왜 필요한가: 채팅 답과 오른쪽 패널의 특약이 서로 다르지 않고 문서 근거가 있게 하기 위해
-def safe_clauses():
-    return clause_text([CLAUSE_REMOVE, CLAUSE_NO_CHANGE]) + " (근거: A to Z p.47, 표준계약서 p.2, 종합안내서 p.31)"
+# 받는 것: 선순위 채권 존재 여부(기본 True) / 돌려주는 것: 보증금을 지키는 특약과 근거 쪽수 글자
+# 왜 필요한가: 채팅 답과 오른쪽 패널의 특약이 서로 다르지 않고, 선순위 0원일 때 말소 특약을 빼기 위해 (#20)
+def safe_clauses(has_senior_debt=True):
+    clauses = [CLAUSE_NO_CHANGE]                                                 # 담보권 설정 금지 특약은 항상 포함
+    if has_senior_debt:                                                          # 선순위 근저당이 있을 때만
+        clauses = [CLAUSE_REMOVE, CLAUSE_NO_CHANGE]                              # 선순위 말소 특약을 함께 붙인다
+    return clause_text(clauses) + " (근거: A to Z p.47, 표준계약서 p.2, 종합안내서 p.31)"
+
+
+# 받는 것: 빠진 항목 이름 리스트 / 돌려주는 것: 시세·공시가격·등기부 확인 방법 안내 글자
+# 왜 필요한가: 사회초년생이 값을 모를 때 어디서 확인하는지 바로 알려 주기 위해 (#26)
+def missing_guide(missing):
+    hints = []                                                                   # 중복 없이 안내 문구를 담을 리스트
+    joined = " ".join(missing)                                                   # 빠진 항목 이름을 하나로 묶는다
+    if "공시가격" in joined:
+        hints.append("- **공시가격 확인**: 부동산공시가격알리미(realtyprice.kr)에서 주소로 조회할 수 있습니다.")
+    if "시세" in joined:
+        hints.append("- **매매 시세 확인**: 국토부 실거래가 공개시스템(rt.molit.go.kr), KB부동산, 안심전세앱에서 확인할 수 있습니다.")
+    if "선순위" in joined or "근저당" in joined:
+        hints.append("- **근저당 금액·설정일 확인**: 인터넷등기소(iros.go.kr)에서 등기부등본 '을구'를 확인하세요. (근저당이 실제로 없는 집이면 '근저당 없음'이라고 알려주세요.)")
+    if len(hints) == 0:
+        return ""
+    return "\n\n**어디서 확인하나요?**\n" + "\n".join(hints)
 
 
 CLASSIFY_PROMPT = """다음 질문의 종류를 한 단어로만 답해라.
-용어: 전세 용어·서류·절차·특약을 묻는 질문
+용어: 전세 용어·서류·절차·특약을 묻는 질문 (공시가격·시세·등기부 확인 방법 질문 포함)
 위험도: 금액으로 위험도를 계산하거나 최우선변제 여부를 묻는 질문
-조회불가: 집주인 세금 체납 같은 개인 정보 조회를 요구하는 질문
+조회불가: 집주인의 세금 체납·신용·개인정보 조회를 요구하는 질문
 질문: """
 
 

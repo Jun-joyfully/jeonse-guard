@@ -218,7 +218,20 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
     if deposit > 50000:                                                            # 보증금 상한은 지역에 따라 달라 계산하지 않고 안내만 한다 (#19)
         reasons.append("보증금이 5억 원을 넘습니다. HUG 보증보험은 보증금이 수도권 7억 원, 그 외 지역 5억 원 이하여야 하고 이 조건은 계산에 넣지 않았으니 HUG(1566-9009)에 확인하세요.")
     return {"house_type": house_kind, "level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
-            "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok, "reasons": reasons}
+            "hug_limit": round(hug_limit), "senior_limit": round(senior_limit), "hug_ok": hug_ok,
+            "senior_debt": senior_debt, "reasons": reasons}
+
+
+# 받는 것: 근저당 설정일 입력값 / 돌려주는 것: 근저당이 실제로 없는 집이면 True
+# 왜 필요한가: "알 수 없음"처럼 '없'이 들어간 모르는 표현을 근저당 없는 집으로 착각하지 않기 위해 (#26)
+def is_no_mortgage(mortgage_date):
+    if mortgage_date is None:                                           # 빈 값이면 없음으로 보지 않는다
+        return False
+    text = str(mortgage_date).strip()                                   # 앞뒤 공백 정리
+    for unknown in ["모르", "모름", "알 수", "확인"]:                   # 모른다는 표현이 들어 있으면
+        if unknown in text:                                             # 빠진 값으로 보아 되묻는다
+            return False
+    return "없" in text or text == "0"                                  # 실제로 근저당이 없다는 답만 True
 
 
 # 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
@@ -233,7 +246,7 @@ def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = No
         mortgage_date: 근저당 설정일 (예: 2023-05-10) 또는 근저당이 없으면 "없음"
     """
     deposit = to_number(deposit)                                          # 보증금을 만 원 단위 정수로 변환
-    no_mortgage = mortgage_date is not None and ("없" in str(mortgage_date) or str(mortgage_date).strip() == "0")  # 근저당 없음 여부 (#3)
+    no_mortgage = is_no_mortgage(mortgage_date)                           # "알 수 없음"은 제외하고 근저당 없음만 인정 (#26)
     day = to_day(mortgage_date)                                           # 날짜 글자를 숫자로 변환
     missing = find_missing_tenant(region, deposit, day, no_mortgage)      # 빠진 항목 이름 리스트
     if len(missing) > 0:                                                  # 하나라도 빠졌으면
