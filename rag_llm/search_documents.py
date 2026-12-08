@@ -1,4 +1,6 @@
-# search_documents.py  [A] 질문과 비슷한 문서 조각 찾기
+# search_documents.py  [정여준] 질문과 비슷한 문서 조각 찾기
+# 역할: 질문과 비슷한 공식 안내서 조각을 출처와 함께 찾는다 (도구 search_docs)
+# 흐름: 질문 → open_db() → 비슷한 조각 3개 검색 → [문서명 p.쪽수] + 조각 글자
 # 먼저 save_documents.py를 실행해 조각을 저장해야 찾을 수 있습니다.
 from dotenv import load_dotenv
 from langchain_chroma import Chroma
@@ -12,17 +14,19 @@ EMBEDDING_MODEL = "gemini-embedding-001"
 RESULT_COUNT = 3
 
 
-# 받는 것: 없음 / 돌려주는 것: 조각을 넣고 찾는 저장소(Chroma)
-# 왜 필요한가: 저장할 때와 검색할 때 같은 폴더와 같은 좌표 모델을 쓰기 위해
 def open_db():
+    # 역할: chroma_db 저장소를 연다. 저장할 때와 검색할 때 같은 폴더·같은 임베딩 모델을 쓰게 한다
+    # 받는 것: 없음
+    # 돌려주는 것: 조각을 넣고 찾는 저장소(Chroma)
     embeddings = GoogleGenerativeAIEmbeddings(model=EMBEDDING_MODEL)
     return Chroma(persist_directory=DB_FOLDER, embedding_function=embeddings)
 
 
-# 받는 것: 질문 글자 / 돌려주는 것: 문서 조각과 출처가 담긴 글자
-# 왜 필요한가: AI가 공식 안내서를 근거로 답하게 하기 위해
 # 아래 설명문은 AI에게 도구 설명으로 전달되므로 지우지 않습니다.
 def search_docs(query: str) -> str:
+    # 역할: 질문과 가장 비슷한 공식 안내서 조각 3개를 찾아 [문서명 p.쪽수] 출처를 붙인다 (도구 1)
+    # 받는 것: 질문 글자
+    # 돌려주는 것: 문서 조각과 출처가 담긴 글자
     """전세 용어·서류·절차·특약에 대한 질문의 근거를 공식 안내서에서 찾는다. 가장 비슷한 문서 조각 3개와 출처(문서명·쪽수)를 돌려준다.
 
     Args:

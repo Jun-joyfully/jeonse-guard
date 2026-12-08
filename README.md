@@ -60,20 +60,20 @@ Gemini 키는 `.env`에만 적습니다. **`.env`는 절대 커밋하지 않습�
 
 ```
 jeonse-guard/
-├── app.py                      # [B] 웹 화면 실행 (담당 변경될 수 있음)
+├── app.py                      # [하민우] Gradio 웹 화면 실행
 │
-├── rag_llm/                    # [A] 문서 검색 + AI 모델
+├── rag_llm/                    # [정여준] 문서 검색 + AI 모델
 │   ├── save_documents.py       #     PDF를 조각내어 저장
 │   ├── search_documents.py     #     비슷한 문서 조각 찾기 (출처·쪽수 포함)
 │   └── select_model.py         #     Gemini 모델 만들기
 │
-├── graph_tools/                # [B] LangGraph 흐름 + 계산 도구
+├── graph_tools/                # [하민우] LangGraph 흐름 + 계산 도구
 │   ├── question_flow.py        #     질문 분류, 되묻기, 답변 순서
 │   ├── risk_calculator.py      #     전세 위험도·최우선변제 계산
 │   └── prompt_texts.py         #     AI 지시문과 안내 문구
 │
-├── pdf_files/                  # [A] 공식 안내서 PDF
-└── records/                    # [공동] 기록
+├── pdf_files/                  # [정여준] 공식 안내서 PDF
+└── records/                    # [정여준] 시나리오·테스트 기록
     ├── scenario.md             #     시나리오와 테스트 기대값
     └── test_results.md         #     실제 테스트 결과
 ```
@@ -86,9 +86,9 @@ jeonse-guard/
 
 | 만드는 사람 | 함수 | 쓰는 곳 |
 |---|---|---|
-| A | `get_llm()` → 모델 | `question_flow.py` |
-| A | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `risk_calculator.py`, `question_flow.py` |
-| B | `chat(message, history) -> (답변, 호출한_도구_목록)` | `app.py` |
+| 정여준 | `get_llm()` → 모델                                          | `question_flow.py`                       |
+| 정여준 | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함)     | `risk_calculator.py`, `question_flow.py` |
+| 하민우 | `chat(message, history) -> (답변, 호출한_도구_목록)`          | `app.py`                                 |
 
 금액은 모두 **만 원 단위 정수**입니다 (1억 5천 = 15000).
 
@@ -100,10 +100,7 @@ jeonse-guard/
 
 ## 코드 원칙
 
-설명하지 못하는 코드는 커밋하지 않습니다.
-
 - 함수, `if`, `for`, 리스트, 딕셔너리만 사용 (클래스, `lambda`, 리스트 컴프리헨션 금지)
 - 한 줄에 한 가지 동작
-- 함수마다 한국어 주석 2줄: 무엇을 받아 돌려주는지, 왜 필요한지
-- 파일 100줄, 함수 30줄 안팎
+- 파일 맨 위에 역할과 흐름, 함수 이름 바로 아래에 역할·받는 것·돌려주는 것 주석
 - `create_react_agent` 같은 기성품 에이전트 함수 금지

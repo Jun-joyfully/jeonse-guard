@@ -1,5 +1,7 @@
-# question_flow.py  [B] LangGraph 에이전트. 분류 → (문서 답변 | 조회 불가 안내 | 도구 실행 → 정보 확인 → 되묻기 또는 판정별 답변)
-# [A 수정] 표시가 붙은 곳은 A가 AI(Claude Code) 도움으로 고친 부분입니다. 표시 아래 이어진 줄이 해당하며, 지운 줄은 git show 커밋번호로 봅니다.
+# question_flow.py  [하민우] LangGraph 에이전트. 분류 → (문서 답변 | 조회 불가 안내 | 도구 실행 → 정보 확인 → 되묻기 또는 판정별 답변)
+# 역할: LangGraph 에이전트. 질문을 나누고 도구를 부르고 답을 만든다
+# 흐름: chat() → classify → (rag_answer | refuse | run_tools → route_info → ask 또는 answer_by_level) → finish
+# [정여준 수정] 표시가 붙은 곳은 정여준이 AI(Claude Code) 도움으로 고친 부분입니다. 표시 아래 이어진 줄이 해당하며, 지운 줄은 git show 커밋번호로 봅니다.
 import uuid  # 새 대화 번호 만들기
 from typing import TypedDict
 from dotenv import load_dotenv
@@ -8,13 +10,13 @@ from langgraph.checkpoint.memory import MemorySaver
 from rag_llm.select_model import GEMINI_MODEL, get_llm
 from rag_llm.search_documents import search_docs
 from graph_tools.risk_calculator import TOOLS, TOOL_BY_NAME, to_number, SEOUL_GU, AMBIGUOUS_GU, CROWDED_CITIES, METRO_CITIES
-# [A 수정 · 1줄] 12/4 e1a7c01 점검 검색어 고정, '안전' 단정 금지
+# [정여준 수정 · 1줄] 12/4 e1a7c01 점검 검색어 고정, '안전' 단정 금지
 from graph_tools.prompt_texts import SYSTEM_PROMPT, DISCLAIMER, LEVEL_GUIDE, LEVEL_QUERY, CLASSIFY_PROMPT, EMPTY_SIDE_GUIDE, NO_CLAUSE_GUIDE, CHECK_QUERY, clean, risk_text, tenant_text, build_side_guide, safe_clauses, missing_guide
 
 load_dotenv()                                                                                                    # .env의 GEMINI_API_KEY 값을 읽어 온다
 thread = {"id": "1"}                                                                                             # 지금 대화의 번호. 번호가 같으면 MemorySaver가 앞 대화를 기억한다
 last_run = {"steps": [], "tools": [], "tool_logs": [], "model": "",
-            # [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
+            # [정여준 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
             "side_header": EMPTY_SIDE_GUIDE, "checklist": [], "clauses": "", "side_changed": True,
             "has_calc_panel": False, "has_senior_debt": True}                                                    # app.py가 화면에 보여 주려고 읽어 가는 마지막 실행 정보
 
@@ -33,15 +35,17 @@ class State(TypedDict, total=False):  # 상태 딕셔너리에 들어갈 키 이
     answer: str                       # 화면에 보여 줄 최종 답
 
 
-# 받는 것: 프롬프트 글자 / 돌려주는 것: 깔끔하게 다듬은 LLM 응답 글자
-# 왜 필요한가: 그래프 노드마다 LLM 호출과 응답 정리를 한 번에 처리하기 위해
 def ask_llm(prompt):
+    # 역할: LLM에 프롬프트를 보내고 응답을 정리해 돌려준다
+    # 받는 것: 프롬프트 글자
+    # 돌려주는 것: 깔끔하게 다듬은 LLM 응답 글자
     return clean(get_llm().invoke(prompt).content)  # 모델을 불러 답을 받고 글자로 다듬는다
 
 
-# 받는 것: 상태 딕셔너리, 답 본문, 추가 단계 리스트, 추가 도구 리스트, 추가 도구 로그 리스트, 판정 단계 / 돌려주는 것: 갱신된 상태 딕셔너리
-# 왜 필요한가: 대화 기록 저장과 면책 문구 부착, 상세 로그·판정 정리를 모든 종료 지점에서 통일하기 위해
 def finish(state, body, steps, tools, tool_logs=None, level=None):
+    # 역할: 모든 답변의 마무리: 대화 기록 저장, 면책 문구 부착, 단계·도구 로그 정리
+    # 받는 것: 상태 딕셔너리, 답 본문, 추가 단계 리스트, 추가 도구 리스트, 추가 도구 로그 리스트, 판정 단계
+    # 돌려주는 것: 갱신된 상태 딕셔너리
     if tool_logs is None:                                                     # 추가 상세 로그가 없으면
         tool_logs = []                                                        # 빈 리스트로 둔다
     if level is None:                                                         # 판정 단계가 따로 없으면
@@ -53,14 +57,15 @@ def finish(state, body, steps, tools, tool_logs=None, level=None):
 
 
 QUESTION_WORDS = ["?", "알려", "뭐", "어떻게", "왜", "줘"]                                       # 이런 말이 있으면 되묻기 답이 아니라 새 질문이다
-# [A 수정 · 1줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
+# [정여준 수정 · 1줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
 ANSWER_WORDS = ["서울", "아파트", "오피스텔", "빌라", "다세대", "연립", "단독", "다가구", "없"]  # 되묻기 답에 자주 나오는 말 (집 종류·시도·근저당 "없음/없어")
 PLACES = SEOUL_GU + AMBIGUOUS_GU + CROWDED_CITIES + METRO_CITIES                                 # 지역 이름 목록 (risk_calculator.py의 목록을 이어 붙인다)
 
 
-# 받는 것: 사용자 입력 글 / 돌려주는 것: 되묻기에 대한 짧은 답(날짜·금액·집 종류·지역)이면 True
-# 왜 필요한가: 되묻기에 대한 답("2024-01-01", "빌라야", "서울 중구")과 새 질문("특약 문구 알려줘")을 구별하기 위해
 def is_short_answer(question):
+    # 역할: 입력이 되묻기에 대한 짧은 답(날짜·금액·집 종류·지역)인지, 새 질문인지 구별한다
+    # 받는 것: 사용자 입력 글
+    # 돌려주는 것: 되묻기에 대한 짧은 답(날짜·금액·집 종류·지역)이면 True
     text = question.strip()                                                                  # 앞뒤 공백을 없앤다
     if len(text) > 25:                                                                       # 길면 새 질문으로 본다
         return False
@@ -73,7 +78,7 @@ def is_short_answer(question):
     for place in PLACES:                                                                     # 지역 이름이 들어 있으면
         if place in text:
             return True
-    # [A 수정 · 2줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
+    # [정여준 수정 · 2줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
     if text.endswith("구"):                                                                  # "영통구"처럼 구 이름만 답한 경우
         return True
     for char in text:                                                                        # 글자를 하나씩 확인한다
@@ -82,10 +87,11 @@ def is_short_answer(question):
     return False                                                                             # 어디에도 해당하지 않으면 새 질문으로 본다
 
 
-# [A 수정 · 14줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
-# 받는 것: 사용자 질문 글 / 돌려주는 것: 말만 보고 분명하면 질문 종류, 애매하면 빈 글자
-# 왜 필요한가: 분명한 질문은 LLM 분류 호출을 건너뛰어 시간과 무료 한도(분당·하루)를 아끼기 위해
+# [정여준 수정 · 15줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
 def quick_kind(question):
+    # 역할: 낱말만 보고 분명한 질문이면 바로 종류를 정한다. LLM 분류 호출을 아껴 시간과 한도를 줄인다
+    # 받는 것: 사용자 질문 글
+    # 돌려주는 것: 말만 보고 분명하면 질문 종류, 애매하면 빈 글자
     has_number = False                                                                       # 숫자(금액)가 있는지
     for char in question:
         if char.isdigit():
@@ -102,14 +108,15 @@ def quick_kind(question):
     return ""                                                                                # 애매하면 LLM에게 맡긴다
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 질문 종류(용어·위험도·조회불가)가 담긴 상태 딕셔너리
-# 왜 필요한가: 질문 성격에 따라 문서 검색·도구 계산·거절 안내로 흐름을 나누고, 되묻는 중에도 다른 질문으로 빠져나올 수 있게 하기 위해
 def classify(state):
+    # 역할: 질문을 용어·위험도·조회불가로 나눈다 (LangGraph 첫 노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 질문 종류(용어·위험도·조회불가)가 담긴 상태 딕셔너리
     messages = state.get("messages", []) + [{"role": "user", "content": state["question"]}]  # 이번 질문을 대화 기록에 추가
     kind = state.get("kind", "")                                                             # 직전 대화의 질문 종류를 꺼낸다
     keep_kind = state.get("waiting") and is_short_answer(state["question"])                  # 되묻기에 대한 짧은 답이면 종류를 그대로 둔다 (LLM 호출도 아낀다)
     if not keep_kind:                                                                        # 새 질문이면 되묻는 중이어도 매번 새로 분류한다
-        # [A 수정 · 2줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
+        # [정여준 수정 · 2줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
         kind = quick_kind(state["question"])                                                # 분명한 질문은 바로 정한다
     if not keep_kind and kind == "":                                                        # 애매할 때만 LLM에게 묻는다
         answer = ask_llm(CLASSIFY_PROMPT + state["question"])                                # LLM에게 질문 종류를 물어본다
@@ -121,9 +128,10 @@ def classify(state):
     return {"messages": messages, "kind": kind, "results": {}, "note": "", "steps": ["질문 분류: " + kind], "tools": [], "tool_logs": [], "level": "없음"}
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 다음에 실행할 노드 이름 글자
-# 왜 필요한가: LangGraph 조건부 분기에서 질문 종류별 노드로 보내기 위해
 def route_kind(state):
+    # 역할: 질문 종류에 따라 다음 노드(문서 답변·조회 불가·도구 실행)를 고른다
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 다음에 실행할 노드 이름 글자
     if state["kind"] == "조회불가":  # 조회 불가 질문이면
         return "refuse"              # 거절 안내 노드로 이동
     if state["kind"] == "위험도":    # 위험도·최우선변제 질문이면
@@ -131,10 +139,11 @@ def route_kind(state):
     return "rag_answer"              # 나머지는 문서 검색 답변 노드로 이동
 
 
-# [A 수정 · 8줄] 12/4 4f04430 앞 대화 전달, 특약 추가 검색
-# 받는 것: 대화 기록 리스트 / 돌려주는 것: 바로 앞 AI 답의 앞부분 500자 (없으면 빈 글자)
-# 왜 필요한가: "내일 계약해" 같은 이어지는 질문에서 앞의 위험 판정을 잊지 않게 하기 위해
+# [정여준 수정 · 9줄] 12/4 4f04430 앞 대화 전달, 특약 추가 검색
 def last_answer(messages):
+    # 역할: 바로 앞 AI 답의 앞부분을 꺼낸다. 이어지는 질문에서 앞의 판정을 잊지 않게 한다
+    # 받는 것: 대화 기록 리스트
+    # 돌려주는 것: 바로 앞 AI 답의 앞부분 500자 (없으면 빈 글자)
     text = ""                                                                                  # 앞 답이 없으면 빈 글자
     for message in messages:                                                                   # 대화를 처음부터 훑는다
         if message["role"] == "assistant":                                                     # AI가 한 말이면
@@ -142,11 +151,11 @@ def last_answer(messages):
     return text[:500]                                                                          # 판정이 적힌 앞부분만 쓴다
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 문서 근거 기반 설명이 담긴 완료 상태
-# [A 수정 · 1줄] 12/4 4f04430 앞 대화 전달, 특약 추가 검색
-# 왜 필요한가: 용어·서류·특약 질문을 공식 안내서 조각과 앞 대화를 근거로 쉽게 설명하기 위해
 def rag_answer(state):
-    # [A 수정 · 20줄] 12/4 e1a7c01 점검 검색어 고정, '안전' 단정 금지 / 12/4 4f04430 앞 대화 전달, 특약 추가 검색 / 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
+    # 역할: 용어·서류·특약 질문을 공식 안내서 조각과 앞 대화를 근거로 설명한다 (노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 문서 근거 기반 설명이 담긴 완료 상태
+    # [정여준 수정 · 20줄] 12/4 e1a7c01 점검 검색어 고정, '안전' 단정 금지 / 12/4 4f04430 앞 대화 전달, 특약 추가 검색 / 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
     query = state["question"]                                                                  # 보통은 질문 그대로 검색한다
     if "체크리스트" in query or "특약 문구" in query:                                          # 계약 전 점검 질문이면
         query = CHECK_QUERY                                                                    # 생활 특약이 안 걸리는 검색어로 바꾼다
@@ -172,9 +181,10 @@ def rag_answer(state):
     return finish(state, body, ["문서 검색: search_docs", "답변 작성"], ["search_docs"], logs)
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 거절 안내와 대안이 담긴 완료 상태
-# 왜 필요한가: 집주인 세금 등 조회할 수 없는 정보 요청을 막고 공식 확인 방법을 알려 주기 위해
 def refuse(state):
+    # 역할: 집주인 세금 등 조회할 수 없는 요청에 거절 안내와 공식 확인 방법을 준다 (노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 거절 안내와 대안이 담긴 완료 상태
     query = "집주인 세금 체납 확인 방법 납세증명서 안심전세앱"                                 # 대안 안내 검색어
     docs = search_docs(query)                                                                  # 대안 안내용 문서를 찾는다
     prompt = (SYSTEM_PROMPT + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
@@ -183,18 +193,20 @@ def refuse(state):
     return finish(state, ask_llm(prompt), ["조회 불가 안내", "문서 검색: search_docs"], ["search_docs"], [log])
 
 
-# 받는 것: LLM이 넘긴 금액 값 / 돌려주는 것: "15000만 원" 같은 글자 (값이 없으면 "없음")
-# 왜 필요한가: 계산에 실제로 쓴 만 원 단위 값(to_number 결과)을 로그에 보여 주고, 빈 값 뒤에 "만 원"이 붙지 않게 하기 위해
 def money_text(value):
+    # 역할: 도구 로그에 보여 줄 금액을 "15000만 원" 같은 글자로 만든다
+    # 받는 것: LLM이 넘긴 금액 값
+    # 돌려주는 것: "15000만 원" 같은 글자 (값이 없으면 "없음")
     number = to_number(value)             # 원 단위로 들어온 값도 만 원 단위로 맞춘다
     if number is None:                    # 값이 없으면
         return "없음"                     # "없음"만 보여 준다
     return str(number) + "만 원"          # 숫자 뒤에 단위를 붙인다
 
 
-# 받는 것: 도구 이름, 인자 딕셔너리, 실행 결과 / 돌려주는 것: 읽는 사람이 바로 이해할 수 있는 한국어 설명 로그
-# 왜 필요한가: 개발자가 아닌 사용자도 어떤 도구를 어떤 값으로 써서 무슨 결론이 났는지 쉽게 읽게 하기 위해
 def format_tool_log(name, args, result):
+    # 역할: 어떤 도구를 어떤 값으로 써서 무슨 결과가 났는지 한국어 로그로 만든다
+    # 받는 것: 도구 이름, 인자 딕셔너리, 실행 결과
+    # 돌려주는 것: 읽는 사람이 바로 이해할 수 있는 한국어 설명 로그
     if args is None:                                                              # 인자가 비어 있으면
         args = {}                                                                 # 빈 딕셔너리로 맞춘다
     if isinstance(result, dict) and "missing" in result:                          # 빠진 값이 있는 경우
@@ -226,9 +238,10 @@ def format_tool_log(name, args, result):
     return "공식 안내서 검색 도구(search_docs): '" + query + "' 관련 공식 안내서 조각 3개를 찾아 답변 근거로 사용했습니다."
 
 
-# 받는 것: 도구 이름 글자, 인자 딕셔너리 / 돌려주는 것: 도구 실행 결과
-# 왜 필요한가: LLM이 잘못된 인자를 넘겨도 프로그램이 멈추지 않고 되묻기로 넘기기 위해
 def run_one_tool(name, args):
+    # 역할: 도구 하나를 실행한다. LLM이 잘못된 인자를 넘겨도 멈추지 않고 되묻기로 넘긴다
+    # 받는 것: 도구 이름 글자, 인자 딕셔너리
+    # 돌려주는 것: 도구 실행 결과
     if args is None:                              # 인자가 비어 오면
         args = {}                                 # 빈 딕셔너리로 맞춘다
     try:
@@ -240,18 +253,20 @@ def run_one_tool(name, args):
 TENANT_WORDS = ["최우선", "소액", "경매", "먼저 받"]  # 최우선변제를 직접 물었는지 볼 때 쓰는 말
 
 
-# 받는 것: 사용자 질문 글 / 돌려주는 것: 최우선변제를 직접 물었으면 True
-# 왜 필요한가: 위험도만 물었는데 LLM이 최우선변제 도구까지 부르면 걸러 내기 위해
 def asked_tenant(question):
+    # 역할: 사용자가 최우선변제를 직접 물었는지 확인한다 (묻지 않은 도구 호출을 거르기 위해)
+    # 받는 것: 사용자 질문 글
+    # 돌려주는 것: 최우선변제를 직접 물었으면 True
     for word in TENANT_WORDS:                      # 최우선변제 관련 말을 하나씩 확인한다
         if word in question:                       # 질문에 그 말이 들어 있으면
             return True                            # 직접 물은 것으로 본다
     return False                                   # 하나도 없으면 묻지 않은 것으로 본다
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 호출한 도구 결과와 단계가 담긴 상태 딕셔너리
-# 왜 필요한가: LLM이 고른 계산·검색 도구를 파이썬 코드로 직접 실행하기 위해
 def run_tools(state):
+    # 역할: LLM이 고른 계산·검색 도구를 파이썬 코드로 실행한다 (노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 호출한 도구 결과와 단계가 담긴 상태 딕셔너리
     llm = get_llm().bind_tools(TOOLS)                                              # LLM에게 도구 3개의 이름·설명을 알려 준다
     reply = llm.invoke([{"role": "system", "content": SYSTEM_PROMPT}] + state["messages"])  # 대화를 보고 도구를 고르게 한다
     results = {}                                                                   # 도구 이름별 결과를 담을 딕셔너리
@@ -278,9 +293,10 @@ def run_tools(state):
     return {"results": results, "note": clean(reply.content), "steps": state["steps"] + [step], "tools": names, "tool_logs": logs}
 
 
-# 받는 것: 도구 실행 결과 딕셔너리 / 돌려주는 것: 빠진 값 이름 리스트
-# 왜 필요한가: 여러 도구 결과 중 하나라도 빠진 값이 있는지 한 번에 모으기 위해
 def collect_missing(results):
+    # 역할: 여러 도구 결과에서 빠진 값 이름을 한 번에 모은다
+    # 받는 것: 도구 실행 결과 딕셔너리
+    # 돌려주는 것: 빠진 값 이름 리스트
     missing = []                                                        # 빠진 값 이름을 모을 리스트
     for name in results:                                                # 도구 결과를 하나씩 확인한다
         if isinstance(results[name], dict) and "missing" in results[name]:  # 빠진 값이 있다고 표시됐으면
@@ -288,9 +304,10 @@ def collect_missing(results):
     return missing
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 다음 노드 이름("ask" 또는 "answer_by_level")
-# 왜 필요한가: 빠진 값이 있을 때는 되묻기로 보내되, 위험도 판정이 이미 끝났으면 묻지 않은 다른 도구의 빠진 값 때문에 막히지 않게 하기 위해
 def route_info(state):
+    # 역할: 빠진 값이 있으면 되묻기(ask)로, 없으면 판정별 답변(answer_by_level)으로 보낸다
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 다음 노드 이름("ask" 또는 "answer_by_level")
     results = state["results"]                                                    # 실행된 도구 결과 딕셔너리
     risk = results.get("analyze_risk")                                            # 위험도 계산 결과 (없으면 None)
     if isinstance(risk, dict) and "level" in risk:                                # 위험도 판정이 이미 나왔으면
@@ -301,9 +318,10 @@ def route_info(state):
     return "answer_by_level"                                                      # 값이 다 있으면 판정별 답변 노드로 이동
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 되묻기 질문과 waiting=True가 담긴 완료 상태
-# 왜 필요한가: 값이 부족할 때 추정하지 않고 사용자에게 필요한 값을 다시 물어보기 위해
 def ask(state):
+    # 역할: 값이 부족할 때 추정하지 않고 필요한 값과 확인 방법을 되묻는다 (노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 되묻기 질문과 waiting=True가 담긴 완료 상태
     missing = collect_missing(state["results"])                                     # 빠진 값 목록을 모은다
     text = state["note"]                                                            # 도구가 안 불렸다면 LLM이 한 말을 그대로 쓴다
     if len(missing) > 0:                                                            # 빠진 항목이 있으면
@@ -319,9 +337,10 @@ def ask(state):
     return result
 
 
-# 받는 것: 도구 실행 결과 딕셔너리 / 돌려주는 것: (판정 단계 글자, 계산 요약 글자)
-# 왜 필요한가: 값이 빠진 도구 결과는 빼고, 끝까지 계산된 결과만 화면용 요약으로 만들기 위해
 def make_summary(results):
+    # 역할: 끝까지 계산된 도구 결과만 모아 판정 단계와 계산 요약을 만든다
+    # 받는 것: 도구 실행 결과 딕셔너리
+    # 돌려주는 것: (판정 단계 글자, 계산 요약 글자)
     parts = []                                                                        # 계산 요약 블록을 담을 리스트
     level = "없음"                                                                    # 기본 판정은 없음
     risk = results.get("analyze_risk")                                                # 위험도 계산 결과
@@ -331,16 +350,17 @@ def make_summary(results):
     tenant = results.get("check_small_tenant")                                        # 최우선변제 확인 결과
     if isinstance(tenant, dict) and "tier" in tenant:                                 # 끝까지 확인됐으면 (빠진 값이 있으면 건너뜀)
         parts.append(tenant_text(tenant))                                             # 최우선변제 결과 글 추가
-    # [A 수정 · 3줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
+    # [정여준 수정 · 3줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
     elif isinstance(tenant, dict) and "missing" in tenant:                            # 함께 물은 최우선변제에 빠진 값이 있으면
         parts.append("**최우선변제는 아직 확인하지 못했습니다** (빠진 값: " + ", ".join(tenant["missing"]) + ").\n"
                      "'최우선변제도 확인해줘, 근저당 설정일은 2024-01-01'처럼 다시 말해 주세요.")  # 조용히 빠지지 않게 알린다
     return level, "\n\n".join(parts)                                                  # 판정과 요약을 돌려준다
 
 
-# 받는 것: 상태 딕셔너리 / 돌려주는 것: 계산 요약과 판정별 안내가 합쳐진 완료 상태
-# 왜 필요한가: 위험·주의·안전 판정에 맞는 체크리스트와 특약을 공식 안내서 근거로 붙여 주기 위해
 def answer_by_level(state):
+    # 역할: 위험·주의·안전 판정에 맞는 안내와 체크리스트·특약을 안내서 근거로 붙인다 (노드)
+    # 받는 것: 상태 딕셔너리
+    # 돌려주는 것: 계산 요약과 판정별 안내가 합쳐진 완료 상태
     results = state["results"]                                                        # 도구 실행 결과 딕셔너리
     level, summary = make_summary(results)                                            # 판정과 계산 요약을 만든다
     docs = results.get("search_docs", "")                                             # LLM이 문서 검색 도구도 골랐다면 그 결과를 쓴다
@@ -350,14 +370,14 @@ def answer_by_level(state):
     if summary != "":                                                                 # 계산 결과가 있을 때만
         calc_block = "\n\n[도구 계산 결과]\n" + summary                               # 계산 결과 블록을 만든다
     prompt = (SYSTEM_PROMPT + calc_block + "\n\n[안내서 조각]\n" + docs + "\n\n[질문]\n" + state["question"] +
-              # [A 수정 · 2줄] 12/4 4f04430 앞 대화 전달, 특약 추가 검색 / 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
+              # [정여준 수정 · 2줄] 12/4 4f04430 앞 대화 전달, 특약 추가 검색 / 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
               "\n\n" + LEVEL_GUIDE[level] + " 판정과 숫자는 도구 계산 결과를 그대로 쓰고 바꾸지 마라. "
               "계산 결과는 화면 위에 이미 보여 주니 다시 나열하지 말고 짧게 답해라. 끝에 출처(문서명·쪽수)를 적어라." + NO_CLAUSE_GUIDE)
     explanation = ask_llm(prompt)                                                     # 안내서 근거로 설명문을 만든다
     body = explanation                                                                # 계산 요약이 없으면 설명만 쓴다
     if summary != "":                                                                 # 계산 요약이 있으면
         body = summary + "\n\n" + explanation                                         # 요약 아래에 설명을 붙인다
-    # [A 수정 · 2줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
+    # [정여준 수정 · 2줄] 12/4 6eac3de 낱말로 바로 분류, 특약은 코드가 붙임
     if level == "위험" or level == "주의":                                            # 위험 신호가 있으면 검증한 특약을 붙인다
         risk = results.get("analyze_risk")
         has_debt = True
@@ -375,15 +395,17 @@ def answer_by_level(state):
     return finish(state, body, new_steps, new_tools, new_logs, level)
 
 
-# 받는 것: 없음 / 돌려주는 것: 화면에 표시할 현재 모델 이름 글자
-# 왜 필요한가: 질문과 문서 조각이 구글 서버로 전송됨을 사용자에게 알리기 위해
 def model_name():
+    # 역할: 화면에 보여 줄 모델 이름과 '구글 서버로 전송됨' 안내를 만든다
+    # 받는 것: 없음
+    # 돌려주는 것: 화면에 표시할 현재 모델 이름 글자
     return "Gemini (" + GEMINI_MODEL + " · 질문이 구글 서버로 전송됨)"
 
 
-# 받는 것: 없음 / 돌려주는 것: MemorySaver가 연결된 컴파일된 LangGraph 에이전트
-# 왜 필요한가: 분류·도구 호출·되묻기·판정별 답변 노드를 순서도로 묶어 실행하기 위해
 def build_graph():
+    # 역할: 노드(분류·도구·되묻기·답변)를 순서도로 묶어 LangGraph 에이전트를 만든다
+    # 받는 것: 없음
+    # 돌려주는 것: MemorySaver가 연결된 컴파일된 LangGraph 에이전트
     g = StateGraph(State)                                                                   # 상태 딕셔너리 기반 그래프 생성
     g.add_node("classify", classify)                                                        # add_node(이름, 함수): 노드 = 평범한 파이썬 함수
     g.add_node("rag_answer", rag_answer)
@@ -404,9 +426,10 @@ def build_graph():
 agent = build_graph()
 
 
-# 받는 것: 사용자 말, 지금까지의 대화 기록 / 돌려주는 것: (답변 글, 호출한 도구 이름 목록)
-# 왜 필요한가: app.py가 화면과 에이전트를 연결할 때 쓰는 약속된 진입점 함수
 def chat(message, history):
+    # 역할: app.py가 부르는 약속된 입구. 질문을 에이전트에 보내 답변과 쓴 도구를 돌려준다
+    # 받는 것: 사용자 말, 지금까지의 대화 기록
+    # 돌려주는 것: (답변 글, 호출한 도구 이름 목록)
     if len(history) == 0:                                   # 화면의 대화가 비어 있으면 새 대화로 보고 번호를 새로 만든다 (= 기억도 새로 시작)
         thread["id"] = str(uuid.uuid4())
         last_run["has_calc_panel"] = False                  # 새 대화에서는 판정 패널 기록 초기화 (#21)
@@ -423,7 +446,7 @@ def chat(message, history):
     has_new_calc = (isinstance(risk, dict) and "level" in risk) or (isinstance(results.get("check_small_tenant"), dict) and "tier" in results["check_small_tenant"])
     header, checklist, clauses = build_side_guide(state.get("kind", "용어"), results, message, state.get("waiting", False))
     keep_existing_calc = last_run.get("has_calc_panel", False) and not has_new_calc  # 낮 판정 패널이 이미 있으면 저녁 질문에서 덮어쓰지 않는다 (#21)
-    # [A 수정 · 5줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
+    # [정여준 수정 · 5줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
     last_run["side_changed"] = (len(history) == 0 or header != EMPTY_SIDE_GUIDE) and not keep_existing_calc
     if last_run["side_changed"]:                            # 용어 질문이나 기존 판정 유지 시에는 보던 패널을 그대로 둔다
         last_run["side_header"] = header                    # 오른쪽 패널 제목 저장
