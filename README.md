@@ -86,9 +86,9 @@ jeonse-guard/
 
 | 만드는 사람 | 함수 | 쓰는 곳 |
 |---|---|---|
-| 정여준 | `get_llm()` → 모델 | `question_flow.py` |
-| 정여준 | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함) | `risk_calculator.py`, `question_flow.py` |
-| 하민우 | `chat(message, history) -> (답변, 호출한_도구_목록)` | `app.py` |
+| 정여준 | `get_llm()` → 모델                                          | `question_flow.py`                       |
+| 정여준 | `search_docs(query: str) -> str` (LLM이 읽을 설명문 포함)     | `risk_calculator.py`, `question_flow.py` |
+| 하민우 | `chat(message, history) -> (답변, 호출한_도구_목록)`          | `app.py`                                 |
 
 금액은 모두 **만 원 단위 정수**입니다 (1억 5천 = 15000).
 
@@ -100,10 +100,7 @@ jeonse-guard/
 
 ## 코드 원칙
 
-설명하지 못하는 코드는 커밋하지 않습니다.
-
 - 함수, `if`, `for`, 리스트, 딕셔너리만 사용 (클래스, `lambda`, 리스트 컴프리헨션 금지)
 - 한 줄에 한 가지 동작
 - 파일 맨 위에 역할과 흐름, 함수 이름 바로 아래에 역할·받는 것·돌려주는 것 주석
-- 파일 100줄, 함수 30줄 안팎
 - `create_react_agent` 같은 기성품 에이전트 함수 금지
