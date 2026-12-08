@@ -1,8 +1,10 @@
-# risk_calculator.py  [B] 계산 도구 2개(analyze_risk, check_small_tenant)와 위험 판정 규칙. 판정은 LLM이 아니라 파이썬 if문이 한다.
-# [A 수정] 표시가 붙은 곳은 A가 AI(Claude Code) 도움으로 고친 부분입니다. 표시 아래 이어진 줄이 해당하며, 지운 줄은 git show 커밋번호로 봅니다.
+# risk_calculator.py  [하민우] 계산 도구 2개(analyze_risk, check_small_tenant)와 위험 판정 규칙. 판정은 LLM이 아니라 파이썬 if문이 한다.
+# 역할: 위험도·최우선변제 계산 도구. 판정은 LLM이 아니라 if문이 한다
+# 흐름: analyze_risk() → to_number → find_missing_risk → judge_level → make_reasons / check_small_tenant() → to_day → find_tier → find_missing_tenant
+# [정여준 수정] 표시가 붙은 곳은 정여준이 AI(Claude Code) 도움으로 고친 부분입니다. 표시 아래 이어진 줄이 해당하며, 지운 줄은 git show 커밋번호로 봅니다.
 import re                    # 날짜 글자에서 숫자만 뽑을 때 쓴다 (to_day)
 from typing import Optional  # "값이 없을 수도 있다"는 표시. None이면 아직 사용자에게 못 받은 값
-from rag_llm.search_documents import search_docs  # [A] 문서 검색 함수. 세 번째 도구로 같이 내보낸다
+from rag_llm.search_documents import search_docs  # [정여준] 문서 검색 함수. 세 번째 도구로 같이 내보낸다
 
 TIER_SEOUL = "서울"  # 최우선변제 기준표의 지역 구분 4개
 TIER_CROWDED = "과밀억제권역(수원 등)·세종·용인·화성·김포"
@@ -10,7 +12,7 @@ TIER_METRO = "광역시·안산·광주·파주·이천·평택"
 TIER_ETC = "그 밖의 지역"
 
 SMALL_TENANT_TABLE = {          # 최우선변제 기준표 (시행령 2023.2.21. 개정). [보증금 상한, 먼저 받는 금액] 단위: 만 원
-    # [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
+    # [정여준 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
     TIER_SEOUL: [16500, 5500],  # 2026-12-01에 law.go.kr 시행령 제10·11조 원문과 대조함
     TIER_CROWDED: [14500, 4800],
     TIER_METRO: [8500, 2800],
@@ -19,7 +21,7 @@ SMALL_TENANT_TABLE = {          # 최우선변제 기준표 (시행령 2023.2.21
 
 CROWDED_CITIES = ["수원", "성남", "안양", "부천", "광명", "과천", "의왕", "군포", "시흥", "의정부", "구리", "하남", "고양", "인천", "세종", "용인", "화성", "김포"]  # 지역 글자에 이 이름이 들어 있는지로 찾는다
 
-# [A 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
+# [정여준 수정 · 1줄] 12/5 6a7d8b9 패널 유지, 오류 시 초기화, 빠진 최우선변제 안내, 정리
 METRO_CITIES = ["부산", "대구", "대전", "울산", "광주", "안산", "파주", "이천", "평택"]  # 남양주는 일부 동만 과밀억제권역이라 목록에 넣지 않고 DONG_NOTES로 안내한다
 
 SEOUL_GU = ["종로구", "중구", "용산구", "성동구", "광진구", "동대문구", "중랑구", "성북구", "강북구", "도봉구", "노원구", "은평구", "서대문구", "마포구", "양천구", "강서구", "구로구", "금천구", "영등포구", "동작구", "관악구", "서초구", "강남구", "송파구", "강동구"]
@@ -36,9 +38,10 @@ NEW_STANDARD_DAY = 20230221 # 이 날짜 이전에 근저당이 설정됐으면 
 WON_THRESHOLD = 1000000      # 100만 이상이면 만 원이 아니라 원 단위로 잘못 들어온 값으로 본다 (#11)
 
 
-# 받는 것: 숫자 또는 숫자 모양 글자 / 돌려주는 것: 만 원 단위 정수 또는 None
-# 왜 필요한가: LLM이 "15,000" 같은 글자나 원 단위 숫자를 넘겨도 만 원 단위 정수로 맞추기 위해
 def to_number(value):
+    # 역할: LLM이 넘긴 금액("15,000", 원 단위 등)을 만 원 단위 정수로 맞춘다
+    # 받는 것: 숫자 또는 숫자 모양 글자
+    # 돌려주는 것: 만 원 단위 정수 또는 None
     if value is None or isinstance(value, bool):  # 빈 값이나 참/거짓은 숫자가 아니므로
         return None                               # 못 받은 값으로 돌려준다
     text = str(value).replace(",", "").strip()    # 쉼표와 앞뒤 공백을 없앤다
@@ -51,9 +54,10 @@ def to_number(value):
     return num
 
 
-# 받는 것: 날짜 글자(예: "2023-05-10" 또는 "20230510") / 돌려주는 것: YYYYMMDD 정수 또는 None
-# 왜 필요한가: 근저당 설정일이 기준일(2023-02-21) 앞인지 뒤인지 숫자로 비교하기 위해
 def to_day(text):
+    # 역할: 근저당 설정일 글자를 YYYYMMDD 숫자로 바꿔 기준일과 비교할 수 있게 한다
+    # 받는 것: 날짜 글자(예: "2023-05-10" 또는 "20230510")
+    # 돌려주는 것: YYYYMMDD 정수 또는 None
     if text is None:                              # 빈 값이 오면
         return None                               # 못 받은 값으로 돌려준다
     parts = re.findall(r"\d+", str(text))         # 글자 속 숫자 덩어리만 뽑는다 → ["2023", "05", "10"]
@@ -70,9 +74,10 @@ def to_day(text):
     return year * 10000 + month * 100 + day       # 숫자로 만들면 크기 비교로 앞뒤를 알 수 있다
 
 
-# 받는 것: 지역 이름 글자 / 돌려주는 것: 최우선변제 기준표의 지역 구분 이름
-# 왜 필요한가: 지역마다 소액임차인 보증금 상한과 보호 금액이 다르기 때문에
 def find_tier(region):
+    # 역할: 지역 이름으로 최우선변제 기준표의 지역 구분(서울, 과밀억제권역 등)을 찾는다
+    # 받는 것: 지역 이름 글자
+    # 돌려주는 것: 최우선변제 기준표의 지역 구분 이름
     if "서울" in region:         # 서울이 들어가면
         return TIER_SEOUL        # 서울 기준 적용 ("서울 관악구")
     for gun in GUN_ETC:          # 광역시 안의 군 지역은 광역시 기준에서 제외된다 (이슈 #4)
@@ -90,9 +95,10 @@ def find_tier(region):
     return TIER_ETC              # 그 외 지역은 기타 기준 적용
 
 
-# 받는 것: 지역 이름 글자 / 돌려주는 것: 지역에 대한 확인 안내 문장 리스트 (없으면 빈 리스트)
-# 왜 필요한가: 동에 따라 과밀억제권역 여부가 달라지는 지역과 강화·옹진을 단정하지 않고 확인 필요를 알리기 위해 (이슈 #4)
 def region_notes(region):
+    # 역할: 동에 따라 기준이 달라지는 지역이면 '확인 필요' 안내를 만든다 (이슈 #4)
+    # 받는 것: 지역 이름 글자
+    # 돌려주는 것: 지역에 대한 확인 안내 문장 리스트 (없으면 빈 리스트)
     notes = []                                                   # 안내 문장을 모을 리스트
     for name in DONG_NOTES:                                      # 동에 따라 달라지는 지역을 하나씩 확인한다
         if name in region:                                       # 입력한 지역에 그 이름이 들어 있으면
@@ -103,9 +109,10 @@ def region_notes(region):
     return notes
 
 
-# 받는 것: 집 종류 글자 / 돌려주는 것: "아파트·오피스텔", "빌라·단독·다가구", 또는 None
-# 왜 필요한가: HUG 주택가격 계산 기준(시세 vs 공시가격 140%)을 집 종류에 따라 나누기 위해 (#13)
 def normalize_house_type(house_type):
+    # 역할: 집 종류를 HUG 계산 기준 두 가지(아파트·오피스텔 / 빌라·단독·다가구)로 정리한다
+    # 받는 것: 집 종류 글자
+    # 돌려주는 것: "아파트·오피스텔", "빌라·단독·다가구", 또는 None
     if not house_type:                                              # 빈 값이 들어오면
         return None                                                 # 못 받은 값으로 돌려준다
     text = str(house_type)                                          # 글자로 맞춘다
@@ -116,9 +123,10 @@ def normalize_house_type(house_type):
     return None                                                     # 구분할 수 없으면 되묻기 대상으로 본다
 
 
-# 받는 것: 집 종류, 보증금, 시세, 공시가격, 선순위 채권 / 돌려주는 것: 빠진 항목 이름 리스트
-# 왜 필요한가: 계산에 필요한 값이 하나라도 없으면 추정하지 않고 되묻기 위해 (아파트·오피스텔은 공시가 생략 가능)
 def find_missing_risk(house_kind, deposit, market_price, official_price, senior_debt):
+    # 역할: 위험도 계산에 필요한 값 중 빠진 것을 찾는다. 빠지면 추정하지 않고 되묻는다
+    # 받는 것: 집 종류, 보증금, 시세, 공시가격, 선순위 채권
+    # 돌려주는 것: 빠진 항목 이름 리스트
     missing = []                                                   # 빠진 항목 이름을 담을 리스트
     if house_kind is None:                                         # 집 종류가 없거나 불명확하면 (#13)
         missing.append("집 종류(아파트·오피스텔 / 빌라·단독·다가구)")
@@ -133,9 +141,10 @@ def find_missing_risk(house_kind, deposit, market_price, official_price, senior_
     return missing                                                 # 빠진 항목 리스트 돌려준다
 
 
-# 받는 것: HUG 가입 가능 여부, 부채비율, 전세가율 / 돌려주는 것: "위험", "주의", "안전" 중 하나
-# 왜 필요한가: LLM 암산 실수를 막고 기획서의 파이썬 if문 규칙대로 정확히 판정하기 위해
 def judge_level(hug_ok, debt_ratio, jeonse_ratio):
+    # 역할: HUG 가입 여부·부채비율·전세가율로 위험/주의/안전을 if문으로 판정한다
+    # 받는 것: HUG 가입 가능 여부, 부채비율, 전세가율
+    # 돌려주는 것: "위험", "주의", "안전" 중 하나
     if not hug_ok or debt_ratio > 80:         # HUG 가입 불가 또는 부채비율 80% 초과
         return "위험"                         # 가장 높은 위험 단계 반환
     if debt_ratio > 70 or jeonse_ratio > 70:  # 부채비율 70~80% 또는 전세가율 70% 초과
@@ -143,9 +152,10 @@ def judge_level(hug_ok, debt_ratio, jeonse_ratio):
     return "안전"                             # 위 조건에 해당 없으면 안전 반환
 
 
-# 받는 것: 합계, 선순위, HUG 90% 한도, 60% 한도, 두 조건 통과 여부, 두 비율 / 돌려주는 것: 판정 이유 문장 리스트
-# 왜 필요한가: 사용자가 어떤 HUG 조건과 비율 기준에 걸렸는지 근거와 함께 이해할 수 있게 하기 위해 (#13)
 def make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio):
+    # 역할: 판정 이유(어떤 HUG 조건·비율 기준에 걸렸는지)를 문장으로 만든다
+    # 받는 것: 합계, 선순위, HUG 90% 한도, 60% 한도, 두 조건 통과 여부, 두 비율
+    # 돌려주는 것: 판정 이유 문장 리스트
     reasons = []                                                                                                                  # 이유 문장을 담을 리스트
     if not hug_90_ok:                                                                                                             # HUG 90% 조건에 걸렸으면
         reasons.append("보증금+선순위 채권 " + format(total, ",") + "만 원이 HUG 한도(주택가격의 90%) " + format(round(hug_limit), ",") + "만 원을 넘어 보증보험 가입이 어렵습니다.")
@@ -162,15 +172,16 @@ def make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_
     return reasons                                                                                                                # 이유 문장 리스트 돌려준다
 
 
-# 받는 것: 지역, 만 원 단위 보증금, 근저당 날짜 숫자, 근저당 없음 여부 / 돌려주는 것: 빠진 항목 이름 리스트
-# 왜 필요한가: 최우선변제 확인에 필요한 값이 빠지면 추정하지 않고 되묻기 위해 (check_small_tenant를 짧게 유지)
 def find_missing_tenant(region, deposit, day, no_mortgage):
+    # 역할: 최우선변제 확인에 필요한 값 중 빠진 것을 찾는다. 빠지면 되묻는다
+    # 받는 것: 지역, 만 원 단위 보증금, 근저당 날짜 숫자, 근저당 없음 여부
+    # 돌려주는 것: 빠진 항목 이름 리스트
     missing = []                                                          # 빠진 항목을 모을 리스트
     if not region:                                                        # 지역이 비어 있으면
         missing.append("지역(시·구)")
     elif str(region).strip() in AMBIGUOUS_GU:                             # 서울·부산 등에 모두 있는 구 이름만 오면 (#5)
         missing.append("시·도 이름(예: 서울 " + str(region).strip() + ", 부산 " + str(region).strip() + ")")
-    # [A 수정 · 2줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
+    # [정여준 수정 · 2줄] 12/4 4ef1f39 '없어' 답과 구 이름만 온 경우 처리
     elif str(region).strip().endswith("구") and " " not in str(region).strip() and find_tier(str(region)) == TIER_ETC:  # 어느 시인지 모르는 구 이름만 온 경우
         missing.append("시 이름(예: 수원 " + str(region).strip() + ")")                  # 추정하지 않고 시 이름을 되묻는다
     if deposit is None or deposit <= 0:                                   # 보증금이 없거나 0 이하이면
@@ -182,6 +193,9 @@ def find_missing_tenant(region, deposit, day, no_mortgage):
 
 def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None, market_price: Optional[int] = None,
                  official_price: Optional[int] = None, senior_debt: Optional[int] = None) -> dict:
+    # 역할: 전세가율·부채비율·HUG 가입 한도를 계산해 위험도를 판정한다 (도구 2)
+    # 받는 것: 집 종류, 보증금, 시세, 공시가격, 선순위 채권 (모두 만 원 단위, 모르면 비워 둠)
+    # 돌려주는 것: 판정·전세가율·부채비율·HUG 한도·이유가 담긴 딕셔너리 (값이 빠지면 {"missing": 빠진 항목})
     """전세 보증금의 위험도를 계산해 '안전/주의/위험'으로 판정한다. "이 집 안전해?", "깡통전세 아닐까?", "보증보험 될까?" 같은 질문에 쓴다.
     금액은 모두 만 원 단위 정수로 넣는다 (1억 5천만 원 = 15000). 사용자가 말하지 않은 값은 지어내지 말고 비워 둔다.
 
@@ -214,7 +228,7 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
     jeonse_ratio = deposit * 100 / market_price                                    # 전세가율
     level = judge_level(hug_ok, debt_ratio, jeonse_ratio)
     reasons = make_reasons(total, senior_debt, hug_limit, senior_limit, hug_90_ok, hug_60_ok, debt_ratio, jeonse_ratio)
-    # [A 수정 · 2줄] 12/5 f1a093d HUG 보증금 상한 안내
+    # [정여준 수정 · 2줄] 12/5 f1a093d HUG 보증금 상한 안내
     if deposit > 50000:                                                            # 보증금 상한은 지역에 따라 달라 계산하지 않고 안내만 한다 (#19)
         reasons.append("보증금이 5억 원을 넘습니다. HUG 보증보험은 보증금이 수도권 7억 원, 그 외 지역 5억 원 이하여야 하고 이 조건은 계산에 넣지 않았으니 HUG(1566-9009)에 확인하세요.")
     return {"house_type": house_kind, "level": level, "jeonse_ratio": round(jeonse_ratio, 1), "debt_ratio": round(debt_ratio, 1),
@@ -222,9 +236,10 @@ def analyze_risk(house_type: Optional[str] = None, deposit: Optional[int] = None
             "senior_debt": senior_debt, "reasons": reasons}
 
 
-# 받는 것: 근저당 설정일 입력값 / 돌려주는 것: 근저당이 실제로 없는 집이면 True
-# 왜 필요한가: "알 수 없음"처럼 '없'이 들어간 모르는 표현을 근저당 없는 집으로 착각하지 않기 위해 (#26)
 def is_no_mortgage(mortgage_date):
+    # 역할: 근저당 설정일 답이 '근저당 없음'인지 가린다. '알 수 없음'은 없음으로 보지 않는다 (#26)
+    # 받는 것: 근저당 설정일 입력값
+    # 돌려주는 것: 근저당이 실제로 없는 집이면 True
     if mortgage_date is None:                                           # 빈 값이면 없음으로 보지 않는다
         return False
     text = str(mortgage_date).strip()                                   # 앞뒤 공백 정리
@@ -234,9 +249,10 @@ def is_no_mortgage(mortgage_date):
     return "없" in text or text == "0"                                  # 실제로 근저당이 없다는 답만 True
 
 
-# 받는 것: 지역, 보증금, 근저당 설정일 / 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
-# 왜 필요한가: 소액임차인 보호 대상인지와 2023-02-21 이전 근저당 여부를 안전하게 확인하기 위해
 def check_small_tenant(region: Optional[str] = None, deposit: Optional[int] = None, mortgage_date: Optional[str] = None) -> dict:
+    # 역할: 지역·보증금·근저당 설정일로 소액임차인 최우선변제 대상인지와 보호 금액을 확인한다 (도구 3)
+    # 받는 것: 지역, 보증금, 근저당 설정일
+    # 돌려주는 것: 최우선변제 확인 결과 또는 빠진 값 목록
     """사용자가 최우선변제·소액임차인·경매 배당을 직접 물을 때만 쓴다. 소액임차인 최우선변제를 받을 수 있는지 확인한다. "최우선변제 돼?", "경매 나가도 보증금 일부는 먼저 받아?" 같은 질문에 쓴다.
     금액은 만 원 단위 정수로 넣는다. 사용자가 말하지 않은 값(특히 근저당 설정일)은 지어내지 말고 비워 둔다. 근저당이 없으면 "없음"으로 넣는다.
 
